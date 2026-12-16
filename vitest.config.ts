@@ -4,7 +4,10 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig(({ mode }) => {
   // Load .env.local (if present) into process.env for tests; absent file is fine.
-  Object.assign(process.env, loadEnv(mode, process.cwd(), ""));
+  // Never overwrite variables already set in the real process environment.
+  for (const [key, value] of Object.entries(loadEnv(mode, process.cwd(), ""))) {
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
   return {
     resolve: {
       alias: { "@": path.resolve(__dirname, "src") },
