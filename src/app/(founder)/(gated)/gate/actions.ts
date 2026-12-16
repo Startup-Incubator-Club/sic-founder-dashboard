@@ -9,7 +9,7 @@ import { GateError, submitForGate } from "@/lib/gates/submit";
 import type { Tier } from "@/lib/gates/tiers";
 import { getCtx } from "@/lib/supabase/server";
 import type { FormState } from "../log/form-state";
-import { founderTeamId } from "../team";
+import { founderTeamId } from "../../team";
 
 const TIERS = [2, 3, 4, 5] as const;
 

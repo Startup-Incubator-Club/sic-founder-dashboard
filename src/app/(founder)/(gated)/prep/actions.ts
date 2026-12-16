@@ -6,7 +6,7 @@ import type { SprintPrep } from "@/lib/agents/schemas";
 import { citeLabel } from "@/lib/home/advisorCards";
 import { loadTeamData } from "@/lib/data/teamData";
 import { getCtx } from "@/lib/supabase/server";
-import { founderTeamId } from "../team";
+import { founderTeamId } from "../../team";
 
 export type PrepState = {
   draft?: Pick<SprintPrep, "thought" | "ran" | "learned" | "decided"> & { cites: string[] };

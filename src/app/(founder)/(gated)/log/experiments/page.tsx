@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getCtx } from "@/lib/supabase/server";
-import { founderTeamId } from "../../team";
+import { founderTeamId } from "../../../team";
 import { ExperimentForm, ResultForm } from "../forms";
 
 export const dynamic = "force-dynamic";

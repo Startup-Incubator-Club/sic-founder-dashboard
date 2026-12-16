@@ -33,21 +33,42 @@ export async function inviteUser(ctx: Ctx, rawEmail: string, role: Role, teamId?
     throw new Error("Only founders belong to a team.");
   }
 
-  const existing = await admin.from("profiles").select("id").eq("email", email).maybeSingle();
+  const existing = await admin.from("profiles").select("id, role").eq("email", email).maybeSingle();
   if (existing.error) throw new Error(`Could not check the email: ${existing.error.message}`);
 
-  const rec = await admin
-    .from("invites")
-    .insert({ email, role, team_id: teamId ?? null, invited_by: ctx.userId });
-  if (rec.error) throw new Error(`Could not record the invite: ${rec.error.message}`);
+  const record = async () => {
+    const rec = await admin
+      .from("invites")
+      .insert({ email, role, team_id: teamId ?? null, invited_by: ctx.userId });
+    if (rec.error) throw new Error(`Could not record the invite: ${rec.error.message}`);
+  };
 
   if (existing.data) {
+    if (existing.data.role !== role) {
+      throw new Error(`${email} already has an account as ${existing.data.role}, not ${role}.`);
+    }
+    if (role === "founder") {
+      const seat = await admin
+        .from("team_members")
+        .select("team_id")
+        .eq("user_id", existing.data.id)
+        .maybeSingle();
+      if (seat.error) throw new Error(`Could not check the team: ${seat.error.message}`);
+      if (seat.data && seat.data.team_id !== teamId) {
+        throw new Error(`${email} is already on a different team.`);
+      }
+      if (!seat.data) {
+        const add = await admin.from("team_members").insert({ team_id: teamId, user_id: existing.data.id });
+        if (add.error) throw new Error(`Could not add the founder to the team: ${add.error.message}`);
+      }
+    }
     const { url } = await generateConfirmLink(email, "magiclink");
     await sendEmail({
       to: email,
       subject: "Your SIC sign-in link",
       text: `You have been invited to the SIC founder dashboard. Sign in here:\n\n${url}`,
     });
+    await record();
     return;
   }
 
@@ -65,4 +86,5 @@ export async function inviteUser(ctx: Ctx, rawEmail: string, role: Role, teamId?
     subject: "You are invited to the SIC founder dashboard",
     text: `You have been invited to the SIC founder dashboard. Accept and sign in here:\n\n${url}`,
   });
+  await record();
 }

@@ -6,7 +6,7 @@ import { getTeamData } from "@/lib/data/teamData";
 import { citeLabel, newestBatch } from "@/lib/home/advisorCards";
 import { deriveSnapshot } from "@/lib/home/snapshot";
 import { getCtx, serverClient } from "@/lib/supabase/server";
-import { founderTeamId } from "./team";
+import { founderTeamId } from "../team";
 
 export const dynamic = "force-dynamic";
 

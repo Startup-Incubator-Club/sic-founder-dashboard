@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { recordDecision } from "@/app/(founder)/decision-actions";
+import { recordDecision } from "@/app/(founder)/(gated)/decision-actions";
 import { ctxFromClient, type Ctx } from "@/lib/data/ctx";
 import { adminClient, asUser, createTestUser, resetDb } from "../db/helpers";
 

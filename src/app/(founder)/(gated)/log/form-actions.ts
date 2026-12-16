@@ -7,7 +7,7 @@ import type { ZodError } from "zod";
 import { llmFromEnv } from "@/lib/agents/llm";
 import { runAdvisors } from "@/lib/agents/runner";
 import { getCtx } from "@/lib/supabase/server";
-import { founderTeamId } from "../team";
+import { founderTeamId } from "../../team";
 import {
   addExperiment,
   addInterview,

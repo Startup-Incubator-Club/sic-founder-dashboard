@@ -11,6 +11,8 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
+import AccessPage from "@/app/(founder)/access/page";
+import GatedLayout from "@/app/(founder)/(gated)/layout";
 import ConsentPage from "@/app/consent/page";
 import FounderLayout from "@/app/(founder)/layout";
 import { acceptConsent } from "@/lib/consent";
@@ -27,7 +29,8 @@ beforeEach(async () => {
 
 const layoutAs = async (id: string) => {
   vi.mocked(getCtx).mockResolvedValue(await ctxFromClient(await asUser(id)));
-  return FounderLayout({ children: null });
+  await FounderLayout({ children: null });
+  return GatedLayout({ children: null });
 };
 
 describe("consent", () => {
@@ -45,6 +48,14 @@ describe("consent", () => {
     const second = (await admin.from("profiles").select("consented_at").eq("id", f.id).single()).data!.consented_at;
     expect(second).toBe(first);
     await expect(layoutAs(f.id)).resolves.toBeDefined();
+  });
+
+  it("an unconsented founder can render /access", async () => {
+    const f = await createTestUser("founder", { teamId });
+    const ctx = await ctxFromClient(await asUser(f.id));
+    vi.mocked(getCtx).mockResolvedValue(ctx);
+    await expect(FounderLayout({ children: null })).resolves.toBeDefined();
+    await expect(AccessPage()).resolves.toBeDefined();
   });
 
   it("staff are not gated by consent", async () => {

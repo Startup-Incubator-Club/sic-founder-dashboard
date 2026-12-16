@@ -6,7 +6,7 @@ import {
   addMetricPoint,
   completeExperiment,
   uploadMetricsCsv,
-} from "@/app/(founder)/log/actions";
+} from "@/app/(founder)/(gated)/log/actions";
 import { adminClient, asUser, createTestUser, resetDb } from "../db/helpers";
 
 const admin = adminClient();

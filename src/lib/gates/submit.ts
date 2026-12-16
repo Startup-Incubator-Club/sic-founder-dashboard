@@ -1,5 +1,5 @@
 // Plain module (no 'use server'): testable logic. The founder's server action is in
-// src/app/(founder)/gate/actions.ts.
+// src/app/(founder)/(gated)/gate/actions.ts.
 import type { Ctx } from "@/lib/data/ctx";
 import { loadTeamData } from "@/lib/data/teamData";
 import { adminClient } from "@/lib/supabase/admin";

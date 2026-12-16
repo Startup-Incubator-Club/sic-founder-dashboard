@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { requestSignInLink } from "@/lib/invites/signInLink";
 import { serverClient } from "@/lib/supabase/server";
-import type { FormState } from "../(founder)/log/form-state";
+import type { FormState } from "../(founder)/(gated)/log/form-state";
 
 export async function signIn(_prev: FormState, form: FormData): Promise<FormState> {
   const email = String(form.get("email") ?? "").trim();

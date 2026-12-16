@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { signOut } from "@/app/login/actions";
-import { hasConsented } from "@/lib/consent";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "./team";
 
@@ -11,7 +10,6 @@ export default async function FounderLayout({ children }: { children: React.Reac
   const ctx = await getCtx();
   if (!ctx) redirect("/login");
   if (ctx.role !== "founder") redirect("/staff");
-  if (!(await hasConsented(ctx))) redirect("/consent");
   const teamId = await founderTeamId(ctx);
   if (!teamId) {
     return (

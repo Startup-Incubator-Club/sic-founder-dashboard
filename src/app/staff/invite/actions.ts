@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createTeam, inviteUser } from "@/lib/invites/invite";
 import { getCtx } from "@/lib/supabase/server";
 import type { Role } from "@/lib/data/types";
-import type { FormState } from "../../(founder)/log/form-state";
+import type { FormState } from "../../(founder)/(gated)/log/form-state";
 
 const ROLES: Role[] = ["founder", "staff", "keshif", "reviewer"];
 

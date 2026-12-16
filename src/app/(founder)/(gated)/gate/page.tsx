@@ -6,7 +6,7 @@ import { gateDayLabel, laDate } from "@/lib/gates/gateDay";
 import { latestSubmission, type SubmissionStatus } from "@/lib/gates/submit";
 import type { Tier } from "@/lib/gates/tiers";
 import { getCtx } from "@/lib/supabase/server";
-import { founderTeamId } from "../team";
+import { founderTeamId } from "../../team";
 import { SubmitGateForm } from "./SubmitGateForm";
 
 export const dynamic = "force-dynamic";

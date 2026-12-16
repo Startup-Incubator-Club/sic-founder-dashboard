@@ -1,8 +1,8 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { submitDecision } from "@/app/(founder)/decision-form-actions";
-import type { FormState } from "@/app/(founder)/log/form-state";
+import { submitDecision } from "@/app/(founder)/(gated)/decision-form-actions";
+import type { FormState } from "@/app/(founder)/(gated)/log/form-state";
 
 export type DecisionExperiment = { id: string; hypothesis: string; status: "open" | "done" };
 

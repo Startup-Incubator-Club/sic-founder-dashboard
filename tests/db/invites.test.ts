@@ -143,6 +143,54 @@ describe("invites", () => {
     expect(send.mock.calls[1][0].text).toContain("type=magiclink");
   });
 
+  it("re-inviting with a different role throws and writes no invite row", async () => {
+    const staff = await createTestUser("staff");
+    const ctx = await ctxFor(staff.id);
+    await inviteUser(ctx, "role@test.local", "reviewer");
+    send.mockClear();
+    await expect(inviteUser(ctx, "role@test.local", "founder", teamId)).rejects.toThrow(/reviewer/);
+    expect(await invitesCount()).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+    const seats = await admin.from("team_members").select("*", { count: "exact", head: true });
+    expect(seats.count).toBe(0);
+  });
+
+  it("a missing founder seat is repaired on re-invite", async () => {
+    const staff = await createTestUser("staff");
+    const ctx = await ctxFor(staff.id);
+    const orphan = await createTestUser("founder", { email: "orphan@test.local" });
+    await inviteUser(ctx, "orphan@test.local", "founder", teamId);
+    const seat = await admin.from("team_members").select("team_id").eq("user_id", orphan.id);
+    expect(seat.data).toEqual([{ team_id: teamId }]);
+    expect(send.mock.calls[0][0].text).toContain("type=magiclink");
+    expect(await invitesCount()).toBe(1);
+  });
+
+  it("a founder already on a different team is refused", async () => {
+    const staff = await createTestUser("staff");
+    const other = (await admin.from("teams").insert({ name: "Beta" }).select("id").single()).data!.id;
+    await createTestUser("founder", { teamId, email: "seated@test.local" });
+    await expect(
+      inviteUser(await ctxFor(staff.id), "seated@test.local", "founder", other),
+    ).rejects.toThrow(/different team/);
+    expect(await invitesCount()).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("re-inviting the same founder on the same team sends a fresh link with no duplicates", async () => {
+    const staff = await createTestUser("staff");
+    const ctx = await ctxFor(staff.id);
+    await inviteUser(ctx, "same@test.local", "founder", teamId);
+    await inviteUser(ctx, "same@test.local", "founder", teamId);
+    const profiles = await admin.from("profiles").select("id").eq("email", "same@test.local");
+    expect(profiles.data).toHaveLength(1);
+    const seats = await admin.from("team_members").select("*").eq("user_id", profiles.data![0].id);
+    expect(seats.data).toHaveLength(1);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0].text).toContain("type=magiclink");
+    expect(await invitesCount()).toBe(2);
+  });
+
   it("createTeam is staff only and creates the team", async () => {
     const staff = await createTestUser("staff");
     const id = await createTeam(await ctxFor(staff.id), "  Gamma  ");

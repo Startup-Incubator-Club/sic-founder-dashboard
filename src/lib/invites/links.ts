@@ -4,7 +4,11 @@ export type LinkType = "magiclink" | "invite";
 
 /** The confirm URL a user clicks. The token is verified by /auth/confirm, never by the email host. */
 export function confirmUrl(hashedToken: string, type: LinkType): string {
-  const site = (process.env.SITE_URL ?? "http://127.0.0.1:3000").replace(/\/+$/, "");
+  let site = (process.env.SITE_URL ?? "").trim().replace(/\/+$/, "");
+  if (!site) {
+    if (process.env.EMAIL_MODE === "real") throw new Error("SITE_URL must be set when EMAIL_MODE=real.");
+    site = "http://127.0.0.1:3000";
+  }
   return `${site}/auth/confirm?token_hash=${encodeURIComponent(hashedToken)}&type=${type}`;
 }
 

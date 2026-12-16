@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import type { FormState } from "../../(founder)/log/form-state";
+import type { FormState } from "../../(founder)/(gated)/log/form-state";
 import { createTeamAction, inviteAction } from "./actions";
 
 export function InviteForms({ teams }: { teams: { id: string; name: string }[] }) {

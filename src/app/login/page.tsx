@@ -2,7 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { Suspense, useActionState } from "react";
-import type { FormState } from "../(founder)/log/form-state";
+import type { FormState } from "../(founder)/(gated)/log/form-state";
 import { emailSignInLink, signIn } from "./actions";
 
 function LoginForms() {
