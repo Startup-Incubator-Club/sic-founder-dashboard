@@ -27,7 +27,6 @@ import { STANDING_QUESTIONS, SPEND_QUESTION } from "@/lib/gates/questions";
 import { cohortRows } from "@/lib/staff/cohort";
 import { getCtx } from "@/lib/supabase/server";
 
-const DAY = 86_400_000;
 const admin = adminClient();
 const as = vi.mocked(getCtx);
 
@@ -52,8 +51,7 @@ beforeEach(async () => {
 describe("cohortRows", () => {
   it("cohortRows flags the stalled team as stalled and the thin team as thin_data", async () => {
     const ctx = await ctxFor(seed.users.staffUser);
-    // As of day 45 of the 56-day seed: thin's newest row is 9 days old, stalled's is 30.
-    const rows = await cohortRows(ctx, new Date(now.getTime() - 11 * DAY));
+    const rows = await cohortRows(ctx, now);
     const by = Object.fromEntries(rows.map((r) => [r.teamId, r]));
     expect(rows).toHaveLength(6);
     expect(by[seed.teams.stalled].risk).toBe("stalled");

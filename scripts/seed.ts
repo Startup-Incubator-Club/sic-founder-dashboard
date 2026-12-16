@@ -200,7 +200,7 @@ export async function seedCohort(opts: { now?: Date } = {}): Promise<SeedResult>
     data: "n = 4 shop owners shown the prototype; 3 positive.",
     created_at: afterStart(36).toISOString(),
   }]);
-  await metrics("thin", [{ at: afterStart(35), rows: funnel(4, 3, 2, 1) }]);
+  await metrics("thin", [{ at: afterStart(48), rows: funnel(4, 3, 2, 1) }]);
 
   // messy: onboarded and used exceed acquired in the same period.
   await interviews("messy", [6, 18, 30, 42, 50].map(afterStart), "Morgan Messy-Interviewee");
