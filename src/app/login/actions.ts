@@ -11,7 +11,7 @@ export async function signIn(_prev: FormState, form: FormData): Promise<FormStat
   const db = await serverClient();
   const { error } = await db.auth.signInWithPassword({ email, password });
   if (error) return { ok: false, message: "That email and password did not work." };
-  redirect("/log/interviews");
+  redirect("/");
 }
 
 export async function signOut(): Promise<void> {

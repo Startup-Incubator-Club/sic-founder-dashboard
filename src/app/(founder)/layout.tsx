@@ -21,6 +21,7 @@ export default async function FounderLayout({ children }: { children: React.Reac
   return (
     <div className="page">
       <nav className="nav">
+        <Link href="/">Home</Link>
         <Link href="/log/interviews">Interviews</Link>
         <Link href="/log/experiments">Experiments</Link>
         <Link href="/log/metrics">Metrics</Link>
