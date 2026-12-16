@@ -66,8 +66,10 @@ describe("seed", () => {
     expect(sum("use")).toBeGreaterThanOrEqual(sum("repeat"));
     expect(pts.some((p) => p.source === "csv")).toBe(true);
     expect((await rows("spend_entries", t)).length).toBeGreaterThan(0);
-    const { data: team } = await admin.from("teams").select("llc_formed").eq("id", t).single();
+    const { data: team } = await admin.from("teams").select("llc_formed, tier").eq("id", t).single();
     expect(team?.llc_formed).toBe(true);
+    // tier = highest tier cleared; strong is ready to submit for Tier 2.
+    expect(team?.tier).toBe(1);
   });
 
   it("new team has zero rows in every log table", async () => {

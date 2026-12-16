@@ -39,7 +39,8 @@ export async function seedCohort(opts: { now?: Date } = {}): Promise<SeedResult>
   const password = process.env.SEED_PASSWORD || TEST_PASSWORD;
 
   const teamDefs: Record<string, { name: string; llc: boolean; tier: number }> = {
-    strong: { name: "Strong Co", llc: true, tier: 2 },
+    // tier = highest tier cleared (1 = admitted). strong has the evidence to submit for Tier 2.
+    strong: { name: "Strong Co", llc: true, tier: 1 },
     stalled: { name: "Stalled Labs", llc: false, tier: 1 },
     thin: { name: "Thin Data Inc", llc: false, tier: 1 },
     messy: { name: "Messy Metrics LLC", llc: false, tier: 1 },

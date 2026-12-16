@@ -63,6 +63,9 @@ export async function resetDb(): Promise<void> {
   const admin = adminClient();
   // Children before parents. Every filter matches all rows (nil uuid never exists).
   const tables: [string, string][] = [
+    ["gate_decisions", "id"],
+    ["gate_votes", "id"],
+    ["gate_submissions", "id"],
     ["audit_log", "id"],
     ["decisions", "id"],
     ["spend_entries", "id"],
