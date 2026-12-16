@@ -1,8 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { redirect } from "next/navigation";
 import type { ZodError } from "zod";
+import { llmFromEnv } from "@/lib/agents/llm";
+import { runAdvisors } from "@/lib/agents/runner";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "./team";
 import { recordDecision } from "./decision-actions";
@@ -47,6 +50,7 @@ export async function submitDecision(_prev: FormState, form: FormData): Promise<
     }
     return { ok: false, message: "That did not save. Please try again." };
   }
+  after(() => runAdvisors(teamId, "new_data", llmFromEnv()).catch(() => {}));
   revalidatePath("/");
   return {
     ok: true,
