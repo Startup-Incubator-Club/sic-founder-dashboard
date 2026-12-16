@@ -23,3 +23,10 @@ export const advisorOutputSchema = z.object({ cards: z.array(cardBodySchema) });
 
 export type CardBody = z.infer<typeof cardBodySchema>;
 export type Card = CardBody & { agent: AdvisorName };
+
+// Shadow agent output: plain object and enum only (structured outputs).
+export const shadowOutputSchema = z.object({
+  verdict: z.enum(["pass", "sprint_again"]),
+  reasons: z.string(),
+});
+export type ShadowOutput = z.infer<typeof shadowOutputSchema>;

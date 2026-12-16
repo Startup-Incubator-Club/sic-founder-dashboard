@@ -112,9 +112,15 @@ const advisorProducer: Producer = (user) => {
   return { cards };
 };
 
-// Ordered: the first producer whose output passes the caller's schema wins.
-// Task 13 appends a shadow-verdict producer here.
-const PRODUCERS: Producer[] = [advisorProducer];
+/** Canned shadow verdict: pass when the prompt's computed facts say the checklist is complete. */
+const shadowProducer: Producer = (user) => ({
+  verdict: user.includes("Checklist complete: yes") ? "pass" : "sprint_again",
+  reasons: "Canned demo output, not a real review: the verdict only follows the checklist facts.",
+});
+
+// Ordered: the first producer whose output passes the caller's schema wins. The advisor and
+// shadow outputs have disjoint required keys (cards vs verdict), so they never both match.
+const PRODUCERS: Producer[] = [advisorProducer, shadowProducer];
 
 /** Canned client for local dev and tests: no network, no key, no cost. */
 export function demoLlm(): LlmClient {
