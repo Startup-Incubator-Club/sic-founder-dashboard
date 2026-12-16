@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { AdvisorCards, type AdvisorCardView } from "@/components/home/AdvisorCards";
 import { HomeView } from "@/components/home/HomeView";
+import { benchmarksFor } from "@/lib/benchmarks/load";
 import { getTeamData } from "@/lib/data/teamData";
 import { citeLabel, newestBatch } from "@/lib/home/advisorCards";
 import { deriveSnapshot } from "@/lib/home/snapshot";
@@ -30,8 +31,11 @@ export default async function HomePage() {
     confidence: c.confidence,
     cites: ((c.cites ?? []) as { table: string; id: string }[]).map((x) => citeLabel(x, data)),
   }));
+  // Benchmarks are optional: a failure here must not take the home page down.
+  const benchmarks = await benchmarksFor(teamId).catch(() => undefined);
   return (
     <HomeView
+      benchmarks={benchmarks}
       snapshot={deriveSnapshot(data)}
       teamName={data.team.name}
       openExperiments={[...data.experiments]

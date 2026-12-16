@@ -1,8 +1,10 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BenchmarkBar } from "@/components/charts/BenchmarkBar";
 import { Funnel } from "@/components/charts/Funnel";
 import { Pace } from "@/components/charts/Pace";
 import { TierProgress } from "@/components/charts/TierProgress";
+import type { Benchmarks } from "@/lib/benchmarks/compute";
 import type { Snapshot } from "@/lib/home/snapshot";
 import { DecisionBox, type DecisionExperiment } from "./DecisionBox";
 
@@ -16,6 +18,7 @@ export function HomeView({
   openExperiments,
   advisorSlot,
   readOnly = false,
+  benchmarks,
 }: {
   snapshot: Snapshot;
   teamName: string;
@@ -24,6 +27,8 @@ export function HomeView({
   advisorSlot: ReactNode;
   /** Staff view: no decision box. */
   readOnly?: boolean;
+  /** Cohort medians of the other teams. Absent = section hidden. */
+  benchmarks?: Benchmarks;
 }) {
   return (
     <main>
@@ -53,6 +58,14 @@ export function HomeView({
           </p>
         )}
       </section>
+
+      {benchmarks?.available && (
+        <section>
+          <h2>How you compare</h2>
+          <p className="muted">Medians of the other teams in the cohort. No names, no ranking.</p>
+          <BenchmarkBar benchmarks={benchmarks} />
+        </section>
+      )}
 
       <section>
         <h2>Advisor notes</h2>
