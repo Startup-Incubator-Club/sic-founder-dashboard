@@ -81,7 +81,7 @@ tests/{db,gates,ingest,agents,benchmarks,ui}/
 - [ ] **Step 2:** Write failing test `health route returns ok true` in `tests/ui/health.test.ts`: import `GET` from the route, assert `(await GET().json()) toEqual { ok: true }`.
 - [ ] **Step 3:** Run `npm test`. Expected: FAIL (route missing).
 - [ ] **Step 4:** Implement `GET` in `src/app/api/health/route.ts`.
-- [ ] **Step 5:** `.gitignore` must contain `.env*` except `.env.example`, `node_modules`, `.next`, `supabase/.temp`. `.env.example` lists `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `RESEND_API_KEY` with empty values. CI workflow runs `npm ci`, lint, typecheck, `npm test` on pull requests and pushes to `main`.
+- [ ] **Step 5:** `.gitignore` must contain `.env*` except `.env.example`, `node_modules`, `.next`, `supabase/.temp`. `.env.example` lists `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `RESEND_API_KEY`, `LLM_MODE` (`fake` or `real`) with empty values. Local email goes to Supabase's built-in test inbox, so `RESEND_API_KEY` is only needed on the deployed site. CI workflow runs `npm ci`, lint, typecheck, `npm test` on pull requests and pushes to `main`.
 - [ ] **Step 6:** Run `npm test && npm run typecheck`. Expected: PASS. Commit `chore: bootstrap app, tests, CI`.
 
 ### Task 1: Core schema
@@ -216,10 +216,11 @@ tests/{db,gates,ingest,agents,benchmarks,ui}/
 
 **Interfaces:**
 - Produces: `interface LlmClient { complete<T>(args: { model: string; system: string; user: string; schema: z.ZodType<T>; timeoutMs: number }): Promise<T> }`; `anthropicClient(): LlmClient` (real, uses `@anthropic-ai/sdk`, structured JSON validated by Zod; any failure throws `LlmError`); `fakeLlm(script: unknown[]): LlmClient` in tests.
+- Produces: `llmFromEnv(): LlmClient` which returns `anthropicClient()` when `LLM_MODE=real` and a built-in `demoLlm()` when `LLM_MODE=fake` (the default when `ANTHROPIC_API_KEY` is unset). `demoLlm()` returns plausible canned cards whose `cites` point at real rows of the team, so a person can click through the whole app on their own computer with no API key and no cost.
 - Produces: `type Card = { agent: AdvisorName; claim: string; reasoning: string; confidence: 'low'|'medium'|'high'; cites: { table: 'interviews'|'experiments'|'metric_points'|'decisions'; id: string }[] }`; `validateCites(teamId: string, card: Card): Promise<boolean>` (every cite exists and has `team_id = teamId`; a card with zero cites is invalid unless `confidence = 'low'` and the claim is a data-gap statement).
 - Produces: `canRun(teamId: string, now: Date): Promise<boolean>` (counts `agent_runs` in the last 24h < `DAILY_RUN_CAP_PER_TEAM`); `runAdvisors(teamId: string, trigger: 'new_data' | 'daily', llm: LlmClient): Promise<{ created: number; discarded: number; skipped: 'cap' | null }>`.
 
-- [ ] **Step 1:** Failing tests: `runner stops with skipped cap after 8 runs in 24h`; `a card citing another team's row is discarded`; `a card citing a nonexistent id is discarded`; `LlmError from one advisor does not block the other three`; `malformed JSON from the model creates no card and does not throw`; `a timeout is logged in agent_runs with status error and is not retried within the same trigger`.
+- [ ] **Step 1:** Failing tests: `llmFromEnv returns the demo client when LLM_MODE is fake or no key is set`; `demoLlm cards pass validateCites for every seeded team`; `runner stops with skipped cap after 8 runs in 24h`; `a card citing another team's row is discarded`; `a card citing a nonexistent id is discarded`; `LlmError from one advisor does not block the other three`; `malformed JSON from the model creates no card and does not throw`; `a timeout is logged in agent_runs with status error and is not retried within the same trigger`.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement. Trigger points: `addInterview`, `addExperiment`, `importPoints`, `recordDecision` enqueue `runAdvisors(..., 'new_data')` after the response is sent (Next.js `after()`); a daily scheduled route calls `'daily'`. Prompts instruct: cite rows, state "not enough data" when n is thin, never invent numbers.
 - [ ] **Step 4:** Run. Expected: PASS. Commit `feat: agent infrastructure with cite validation and run caps`.
