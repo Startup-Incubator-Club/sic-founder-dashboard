@@ -1,5 +1,11 @@
 import { resolve } from "node:path";
-import { TEST_PASSWORD, adminClient, createTestUser, resetDb } from "../tests/db/helpers";
+import {
+  TEST_PASSWORD,
+  addToCommittee,
+  adminClient,
+  createTestUser,
+  resetDb,
+} from "../tests/db/helpers";
 
 const DAY = 86_400_000;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -85,6 +91,11 @@ export async function seedCohort(opts: { now?: Date } = {}): Promise<SeedResult>
     .from("conflicts")
     .insert({ reviewer_id: users.conflictedReviewer, team_id: teams.strong });
   if (conflict.error) throw new Error(`seed conflict: ${conflict.error.message}`);
+  // The gate committee: Keshif partner, SIC lead, one rotating reviewer. conflictedReviewer
+  // stays off it.
+  for (const key of ["staffUser", "keshifUser", "reviewerUser"]) {
+    await addToCommittee(users[key]);
+  }
 
   async function insert(table: string, rows: object[]) {
     if (rows.length === 0) return [];

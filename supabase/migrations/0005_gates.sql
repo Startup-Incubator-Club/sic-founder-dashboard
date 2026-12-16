@@ -1,14 +1,17 @@
 -- Task 11: gate submissions (frozen evidence), committee votes, decisions.
 --
 -- Rules:
+--   * committee_members: the gate committee, at most 3 seats (trigger), each held by
+--     a staff/keshif/reviewer profile. "Two of three" is counted over these seats.
+--     Readable by staff/keshif/reviewer; seats are managed by the service role only.
 --   * gate_submissions: readable per can_see_team(). No client writes: the server
 --     reads the founder's evidence through their own RLS-scoped client, checks the
 --     checklist, then inserts the frozen snapshot with the service role. Nobody
 --     (service role included) may UPDATE a submission: the snapshot is frozen.
---   * gate_votes: a committee member (staff/keshif/reviewer) inserts their own vote
---     while they can see the team, have no conflict on it, and no decision exists.
---     One vote per reviewer per submission (unique). Committee members who can see
---     the team read votes; the team's founders read them only after the decision.
+--   * gate_votes: a committee member inserts their own vote while they hold a seat,
+--     can see the team, have no conflict on it, and no decision exists.
+--     One vote per reviewer per submission (unique). Staff/keshif/reviewers who can
+--     see the team read votes; the team's founders read them only after the decision.
 --     Append-only: no client UPDATE/DELETE, and a trigger blocks UPDATE for everyone.
 --   * gate_decisions: readable per can_see_team(). Written only by the service role
 --     (finalize). Append-only like votes. A pass raises teams.tier in the same
@@ -16,6 +19,11 @@
 --
 -- DELETE is not trigger-blocked (team cascades and test resets need it); clients
 -- have neither privilege nor policy for it.
+
+create table committee_members (
+  user_id uuid primary key references profiles (id) on delete cascade,
+  added_at timestamptz not null default now()
+);
 
 create table gate_submissions (
   id uuid primary key default gen_random_uuid(),
@@ -68,8 +76,8 @@ as $$
   )
 $$;
 
--- Committee member, can see the team, no conflict row on it (any role), and the
--- submission is still undecided.
+-- Holds a committee seat (and a committee role), can see the team, has no conflict
+-- row on it (any role), and the submission is still undecided.
 create function gate_can_vote(sub uuid) returns boolean
 language sql
 stable
@@ -77,6 +85,7 @@ security definer
 set search_path = public
 as $$
   select coalesce(public.auth_role() in ('staff', 'keshif', 'reviewer'), false)
+    and exists (select 1 from public.committee_members m where m.user_id = auth.uid())
     and exists (
       select 1 from public.gate_submissions s
       where s.id = gate_can_vote.sub
@@ -125,12 +134,14 @@ grant execute on function gate_can_read_votes(uuid) to authenticated, service_ro
 -- Table privileges
 -- ---------------------------------------------------------------------------
 
-revoke all on gate_submissions, gate_votes, gate_decisions from anon;
-revoke truncate, references, trigger on gate_submissions, gate_votes, gate_decisions
+revoke all on committee_members, gate_submissions, gate_votes, gate_decisions from anon;
+revoke truncate, references, trigger
+  on committee_members, gate_submissions, gate_votes, gate_decisions
   from authenticated;
 
 -- Service role only for writes.
-revoke insert, update, delete on gate_submissions, gate_decisions from authenticated;
+revoke insert, update, delete on committee_members, gate_submissions, gate_decisions
+  from authenticated;
 
 -- Votes: INSERT of the four content columns only (id and created_at stay server
 -- defaults, so a vote cannot be back-dated). No UPDATE/DELETE.
@@ -141,9 +152,14 @@ grant insert (submission_id, reviewer_id, value, reasons) on gate_votes to authe
 -- RLS
 -- ---------------------------------------------------------------------------
 
+alter table committee_members enable row level security;
 alter table gate_submissions enable row level security;
 alter table gate_votes enable row level security;
 alter table gate_decisions enable row level security;
+
+create policy committee_members_select on committee_members
+  for select to authenticated
+  using (auth_role() in ('staff', 'keshif', 'reviewer'));
 
 create policy gate_submissions_select on gate_submissions
   for select to authenticated
@@ -186,6 +202,35 @@ create trigger gate_votes_no_update
 create trigger gate_decisions_no_update
   before update on gate_decisions
   for each row execute function gate_no_update();
+
+-- At most 3 committee seats, each held by a committee role. The advisory lock
+-- serialises concurrent seatings so two racing inserts cannot make a 4th seat.
+create function committee_members_cap() returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  perform pg_advisory_xact_lock(hashtextextended('committee_members', 0));
+  if not exists (
+    select 1 from public.profiles p
+    where p.id = new.user_id and p.role in ('staff', 'keshif', 'reviewer')
+  ) then
+    raise exception 'committee seats are for staff, keshif or reviewer profiles'
+      using errcode = '23514';
+  end if;
+  if tg_op = 'INSERT' and (select count(*) from public.committee_members) >= 3 then
+    raise exception 'the gate committee has 3 seats; remove a member first'
+      using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function committee_members_cap() from public, anon;
+
+create trigger committee_members_cap
+  before insert or update on committee_members
+  for each row execute function committee_members_cap();
 
 -- One undecided submission per team per tier. The advisory lock serialises
 -- concurrent submits for a team, so two racing requests cannot both get in.

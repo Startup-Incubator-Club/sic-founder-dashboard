@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ctxFromClient, type Ctx } from "@/lib/data/ctx";
 import { latestSubmission, submitForGate } from "@/lib/gates/submit";
 import { castVote, finalize } from "@/lib/gates/vote";
-import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
+import { addToCommittee, adminClient, asUser, createTestUser, resetDb } from "./helpers";
 
 const PERMISSION_DENIED = "42501";
 const UNIQUE_VIOLATION = "23505";
@@ -98,6 +98,8 @@ describe("gates", { timeout: 30_000 }, () => {
     conflicted = (await createTestUser("reviewer")).id;
     const c = await admin.from("conflicts").insert({ reviewer_id: conflicted, team_id: team });
     if (c.error) throw new Error(c.error.message);
+    // The committee: staff, keshif and one reviewer. `conflicted` is not seated.
+    for (const id of [staff, keshif, reviewer]) await addToCommittee(id);
 
     await seedTier2Evidence(team);
     await seedTier2Evidence(otherTeam);
@@ -196,9 +198,17 @@ describe("gates", { timeout: 30_000 }, () => {
   });
 
   it("conflicted reviewer cannot vote", async () => {
+    // Seat the conflicted reviewer in place of the other one, so the conflict (not a
+    // missing seat) is what stops them.
+    const unseat = await adminClient().from("committee_members").delete().eq("user_id", reviewer);
+    expect(unseat.error).toBeNull();
+    await addToCommittee(conflicted);
+
     const sub = await submit();
     const ctx = await ctxFor(conflicted);
-    await expect(castVote(ctx, sub, "pass", "Looks fine to me.")).rejects.toThrow();
+    await expect(castVote(ctx, sub, "pass", "Looks fine to me.")).rejects.toThrow(
+      /cannot vote on this submission/i,
+    );
 
     const raw = await ctx.db.from("gate_votes").insert({
       submission_id: sub,
@@ -477,6 +487,105 @@ describe("gates", { timeout: 30_000 }, () => {
     const cli = await sdb.from("gate_decisions").update({ result: "pass" }).eq("submission_id", sub).select();
     if (cli.error) expect(cli.error.code).toBe(PERMISSION_DENIED);
     else expect(cli.data).toHaveLength(0);
+  });
+
+  it("a voter who is not on the committee cannot vote", async () => {
+    // A fourth committee-role profile with no conflict, but no seat.
+    const outsider = (await createTestUser("reviewer")).id;
+    const sub = await submit();
+    const ctx = await ctxFor(outsider);
+    await expect(castVote(ctx, sub, "pass", "Let me in.")).rejects.toThrow(/not on the gate committee/i);
+    const raw = await ctx.db.from("gate_votes").insert({
+      submission_id: sub,
+      reviewer_id: outsider,
+      value: "pass",
+      reasons: "Direct insert without a seat.",
+    });
+    expectPermissionDenied(raw.error);
+    expect(await rowsWhere("gate_votes", "submission_id", sub)).toHaveLength(0);
+
+    // Nor does the unseated profile stall the gate: with 3 seats, two sprint_again
+    // votes leave one pass at most, so it settles now (it would stay pending if the
+    // outsider counted as eligible).
+    await castVote(await ctxFor(staff), sub, "sprint_again", "Thin demand evidence.");
+    await castVote(await ctxFor(reviewer), sub, "sprint_again", "Agree, one more sprint.");
+    expect(await finalize(sub)).toBe("sprint_again");
+    expect((await rowsWhere("gate_decisions", "submission_id", sub))[0].result).toBe("sprint_again");
+  });
+
+  it("a 2-2 split cannot happen: committee is capped at 3", async () => {
+    const admin = adminClient();
+    const fourth = (await createTestUser("reviewer")).id;
+    const extra = await admin.from("committee_members").insert({ user_id: fourth });
+    expect(extra.error, "a 4th seat must be refused").not.toBeNull();
+    expect(extra.error!.message).toMatch(/3 seats/);
+
+    // Racing for one free seat: exactly one insert wins.
+    const fifth = (await createTestUser("staff")).id;
+    expect((await admin.from("committee_members").delete().eq("user_id", reviewer)).error).toBeNull();
+    const race = await Promise.all([
+      admin.from("committee_members").insert({ user_id: fourth }),
+      admin.from("committee_members").insert({ user_id: fifth }),
+    ]);
+    expect(race.filter((r) => r.error === null)).toHaveLength(1);
+    const { count } = await admin
+      .from("committee_members")
+      .select("*", { count: "exact", head: true });
+    expect(count).toBe(3);
+  });
+
+  it("committee seats are managed by the service role only", async () => {
+    const admin = adminClient();
+    // A founder can never hold a seat, even when one is free.
+    expect((await admin.from("committee_members").delete().eq("user_id", reviewer)).error).toBeNull();
+    const founderSeat = await admin.from("committee_members").insert({ user_id: founder });
+    expect(founderSeat.error).not.toBeNull();
+
+    for (const id of [staff, keshif, founder]) {
+      const db = await asUser(id);
+      const ins = await db.from("committee_members").insert({ user_id: reviewer });
+      expectPermissionDenied(ins.error);
+      const del = await db.from("committee_members").delete().eq("user_id", staff).select();
+      if (del.error) expect(del.error.code).toBe(PERMISSION_DENIED);
+      else expect(del.data).toHaveLength(0);
+    }
+    // Committee roles can see who is seated; founders cannot.
+    const seen = await (await asUser(keshif)).from("committee_members").select("user_id");
+    expect(seen.data).toHaveLength(2);
+    const fseen = await (await asUser(founder)).from("committee_members").select("user_id");
+    expect(fseen.error).toBeNull();
+    expect(fseen.data).toHaveLength(0);
+  });
+
+  it("a committee member conflicted after voting is not counted", async () => {
+    const sub = await submit();
+    await castVote(await ctxFor(staff), sub, "pass", "Strong interviews.");
+    const conflict = await adminClient().from("conflicts").insert({ reviewer_id: staff, team_id: team });
+    expect(conflict.error).toBeNull();
+
+    // Keshif's pass would make two passes with staff's; staff no longer counts.
+    await castVote(await ctxFor(keshif), sub, "pass", "Release the money.");
+    expect(await finalize(sub)).toBe("pending");
+    expect(await rowsWhere("gate_decisions", "submission_id", sub)).toHaveLength(0);
+    expect(await teamTier(team)).toBe(1);
+
+    await castVote(await ctxFor(reviewer), sub, "pass", "Experiments are real.");
+    expect(await finalize(sub)).toBe("pass");
+    expect(await teamTier(team)).toBe(2);
+  });
+
+  it("money gate: staff and reviewer pass, keshif sprint_again -> sprint_again", async () => {
+    const sub = await submit();
+    await castVote(await ctxFor(staff), sub, "pass", "Strong interviews.");
+    await castVote(await ctxFor(reviewer), sub, "pass", "Experiments are real.");
+    expect(await rowsWhere("gate_decisions", "submission_id", sub)).toHaveLength(0);
+    await castVote(await ctxFor(keshif), sub, "sprint_again", "Not yet convinced on demand.");
+
+    const decisions = await rowsWhere("gate_decisions", "submission_id", sub);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0].result).toBe("sprint_again");
+    expect(await finalize(sub)).toBe("sprint_again");
+    expect(await teamTier(team)).toBe(1);
   });
 
   it("latestSubmission shows the founder their status, and reasons only after the decision", async () => {

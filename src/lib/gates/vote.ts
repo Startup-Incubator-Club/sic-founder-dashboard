@@ -21,8 +21,8 @@ export type VoteInput = z.input<typeof VoteInput>;
 
 /**
  * Records the caller's vote through their own client, so the database enforces the
- * rules: own reviewer_id only, no conflict, one vote per reviewer, no vote after the
- * decision. Then tries to settle the gate.
+ * rules: committee seat, own reviewer_id only, no conflict, one vote per reviewer, no
+ * vote after the decision. Then tries to settle the gate.
  */
 export async function castVote(
   ctx: Ctx,
@@ -32,6 +32,15 @@ export async function castVote(
 ): Promise<void> {
   const v = VoteInput.parse({ submissionId, value, reasons });
   if (!isVoter(ctx.role)) throw new GateError("Only committee members can vote.");
+
+  // For a clear message only: the insert policy enforces the seat either way.
+  const seat = await ctx.db
+    .from("committee_members")
+    .select("user_id")
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+  if (seat.error) throw new Error(`Could not check committee seat: ${seat.error.message}`);
+  if (!seat.data) throw new GateError("You are not on the gate committee, so you cannot vote.");
 
   const { error } = await ctx.db.from("gate_votes").insert({
     submission_id: v.submissionId,
@@ -80,26 +89,40 @@ export async function finalize(submissionId: string): Promise<TallyResult> {
   const existing = await existingDecision(admin, submissionId);
   if (existing) return existing;
 
-  const [votesRes, votersRes, conflictsRes] = await Promise.all([
+  const [votesRes, seatsRes, conflictsRes] = await Promise.all([
     admin
       .from("gate_votes")
       .select("reviewer_id, value, created_at")
       .eq("submission_id", submissionId)
       .order("created_at"),
-    admin.from("profiles").select("id, role").in("role", [...VOTER_ROLES]),
+    admin.from("committee_members").select("user_id"),
     admin.from("conflicts").select("reviewer_id").eq("team_id", teamId),
   ]);
   if (votesRes.error) throw new Error(`Could not read votes: ${votesRes.error.message}`);
-  if (votersRes.error) throw new Error(`Could not read committee: ${votersRes.error.message}`);
+  if (seatsRes.error) throw new Error(`Could not read committee seats: ${seatsRes.error.message}`);
   if (conflictsRes.error) throw new Error(`Could not read conflicts: ${conflictsRes.error.message}`);
 
   const conflicted = new Set((conflictsRes.data ?? []).map((c) => c.reviewer_id as string));
-  const roleOf = new Map((votersRes.data ?? []).map((p) => [p.id as string, p.role as Role]));
-  const eligible = [...roleOf.keys()].filter((id) => !conflicted.has(id)).length;
+  const seated = (seatsRes.data ?? []).map((m) => m.user_id as string);
+  const roleOf = new Map<string, Role>();
+  if (seated.length > 0) {
+    const profiles = await admin.from("profiles").select("id, role").in("id", seated);
+    if (profiles.error) throw new Error(`Could not read committee roles: ${profiles.error.message}`);
+    for (const p of profiles.data ?? []) roleOf.set(p.id as string, p.role as Role);
+  }
+
+  // Eligible = seated, unconflicted committee members. Only their votes count: a vote
+  // from someone conflicted or unseated after voting is dropped, not tallied.
+  const eligibleIds = new Set(
+    seated.filter((id) => !conflicted.has(id) && VOTER_ROLES.some((r) => r === roleOf.get(id))),
+  );
+  const eligible = eligibleIds.size;
 
   const votes: Vote[] = [];
   for (const row of votesRes.data ?? []) {
-    const role = roleOf.get(row.reviewer_id as string);
+    const id = row.reviewer_id as string;
+    if (!eligibleIds.has(id)) continue;
+    const role = roleOf.get(id);
     if (role !== "staff" && role !== "keshif" && role !== "reviewer") continue;
     votes.push({
       reviewerId: row.reviewer_id as string,

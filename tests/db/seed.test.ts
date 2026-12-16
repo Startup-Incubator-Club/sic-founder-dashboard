@@ -41,6 +41,10 @@ describe("seed", () => {
     expect(conflicts).toEqual([
       { reviewer_id: seed.users.conflictedReviewer, team_id: seed.teams.strong },
     ]);
+    const { data: committee } = await admin.from("committee_members").select("user_id");
+    expect((committee ?? []).map((m) => m.user_id).sort()).toEqual(
+      [seed.users.staffUser, seed.users.keshifUser, seed.users.reviewerUser].sort(),
+    );
   });
 
   it("strong team meets tier 2 raw counts (>= 10 interviews, >= 2 experiments)", async () => {

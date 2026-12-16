@@ -39,6 +39,12 @@ export async function createTestUser(
   return { id, email };
 }
 
+/** Seats a user on the gate committee (service role; the DB caps it at 3 seats). */
+export async function addToCommittee(userId: string): Promise<void> {
+  const { error } = await adminClient().from("committee_members").insert({ user_id: userId });
+  if (error) throw new Error(`committee_members insert failed: ${error.message}`);
+}
+
 export async function asUser(userId: string): Promise<SupabaseClient> {
   const { data, error } = await adminClient().auth.admin.getUserById(userId);
   if (error || !data.user?.email) throw new Error(`getUserById failed: ${error?.message}`);
@@ -66,6 +72,7 @@ export async function resetDb(): Promise<void> {
     ["gate_decisions", "id"],
     ["gate_votes", "id"],
     ["gate_submissions", "id"],
+    ["committee_members", "user_id"],
     ["audit_log", "id"],
     ["decisions", "id"],
     ["spend_entries", "id"],
