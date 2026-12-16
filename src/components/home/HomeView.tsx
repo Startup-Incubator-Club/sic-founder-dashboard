@@ -75,6 +75,12 @@ export function HomeView({
       </section>
 
       {!readOnly && (
+        <p>
+          <Link href="/prep">Get ready for your sprint circle</Link>
+        </p>
+      )}
+
+      {!readOnly && (
         <section>
           <h2>Your decision</h2>
           <p className="muted">

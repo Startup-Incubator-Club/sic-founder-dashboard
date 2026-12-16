@@ -12,6 +12,7 @@ export function SpendTable({ spend }: { spend: SpendEntry[] }) {
       {spend.length === 0 ? (
         <p className="muted">No spend logged.</p>
       ) : (
+        <div className="table-wrap">
         <table>
           <thead>
             <tr>
@@ -37,6 +38,7 @@ export function SpendTable({ spend }: { spend: SpendEntry[] }) {
             </tr>
           </tfoot>
         </table>
+        </div>
       )}
       <p>
         <strong>{SPEND_QUESTION}</strong>

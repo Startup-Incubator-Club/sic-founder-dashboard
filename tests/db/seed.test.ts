@@ -149,3 +149,14 @@ describe("seed", () => {
     expect(() => assertLocalTarget(undefined, [])).toThrow();
   });
 });
+
+describe("seed consent", () => {
+  it("every seeded founder has consented except new@example.com", async () => {
+    const { data } = await admin.from("profiles").select("email, consented_at").eq("role", "founder");
+    for (const p of data ?? []) {
+      if (p.email === "new@example.com") expect(p.consented_at).toBeNull();
+      else expect(p.consented_at).not.toBeNull();
+    }
+    expect((data ?? []).length).toBe(6);
+  });
+});

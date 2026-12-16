@@ -16,6 +16,11 @@ export default async function CohortPage() {
   return (
     <main>
       <h1>Cohort</h1>
+      {ctx.role === "staff" && (
+        <p>
+          <Link href="/staff/invite">Invite people and create teams</Link>
+        </p>
+      )}
       <p className="muted">Reading a team here is written to its access log, which the founders can see.</p>
       {rows.length === 0 && <p className="muted">No teams are visible to you.</p>}
       {rows.map((r) => (

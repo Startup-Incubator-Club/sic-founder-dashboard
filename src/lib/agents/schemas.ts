@@ -30,3 +30,13 @@ export const shadowOutputSchema = z.object({
   reasons: z.string(),
 });
 export type ShadowOutput = z.infer<typeof shadowOutputSchema>;
+
+// Sprint-circle prep draft: plain object, strings and a cite array only (structured outputs).
+export const sprintPrepSchema = z.object({
+  thought: z.string(),
+  ran: z.string(),
+  learned: z.string(),
+  decided: z.string(),
+  cites: z.array(z.object({ table: z.enum(CITE_TABLES), id: z.string() })),
+});
+export type SprintPrep = z.infer<typeof sprintPrepSchema>;

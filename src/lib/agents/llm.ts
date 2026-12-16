@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
-import { CITE_TABLES, type CardBody } from "./schemas";
+import { CITE_TABLES, type CardBody, type SprintPrep } from "./schemas";
 
 export type LlmErrorKind = "timeout" | "api" | "refusal" | "parse" | "unknown";
 
@@ -118,9 +118,32 @@ const shadowProducer: Producer = (user) => ({
   reasons: "Canned demo output, not a real review: the verdict only follows the checklist facts.",
 });
 
-// Ordered: the first producer whose output passes the caller's schema wins. The advisor and
-// shadow outputs have disjoint required keys (cards vs verdict), so they never both match.
-const PRODUCERS: Producer[] = [advisorProducer, shadowProducer];
+/** Canned sprint-circle draft citing the row tags found in the prompt; "Not enough data" when there are none. */
+const sprintPrepProducer: Producer = (user) => {
+  const cites: SprintPrep["cites"] = [];
+  const seen = new Set<string>();
+  for (const m of user.matchAll(TAG)) {
+    if (seen.has(m[0])) continue;
+    seen.add(m[0]);
+    cites.push({ table: m[1] as SprintPrep["cites"][number]["table"], id: m[2] });
+  }
+  if (cites.length === 0) {
+    const none = "Not enough data yet: log an interview or an experiment first.";
+    return { thought: none, ran: none, learned: none, decided: none, cites: [] };
+  }
+  return {
+    thought: "I thought the problem I heard about is real and comes up often. (Canned demo draft.)",
+    ran: "I ran the experiments I logged to test it. (Canned demo draft.)",
+    learned: "What I learned is in the results I wrote down. Check them against my success bars. (Canned demo draft.)",
+    decided: "My next step follows from those results; I will write it down as a decision. (Canned demo draft.)",
+    cites: cites.slice(0, 6),
+  };
+};
+
+// Ordered: the first producer whose output passes the caller's schema wins. The advisor,
+// shadow and sprint-prep outputs have disjoint required keys (cards / verdict / thought), so
+// no two of them ever satisfy the same schema.
+const PRODUCERS: Producer[] = [advisorProducer, shadowProducer, sprintPrepProducer];
 
 /** Canned client for local dev and tests: no network, no key, no cost. */
 export function demoLlm(): LlmClient {

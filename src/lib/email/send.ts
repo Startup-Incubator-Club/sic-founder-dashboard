@@ -1,0 +1,21 @@
+export type Email = { to: string; subject: string; text: string };
+
+/**
+ * Sends for real only when EMAIL_MODE=real (Resend REST API, no SDK). Anything else logs the
+ * message, link included, to the server console. Never real without the explicit flag.
+ */
+export async function sendEmail({ to, subject, text }: Email): Promise<void> {
+  if (process.env.EMAIL_MODE !== "real") {
+    console.log(`[email:fake] to=${to} subject=${subject}\n${text}`);
+    return;
+  }
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ from: process.env.EMAIL_FROM, to, subject, text }),
+  });
+  if (!res.ok) throw new Error(`Email send failed: ${res.status}`);
+}

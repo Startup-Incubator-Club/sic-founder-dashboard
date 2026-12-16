@@ -71,6 +71,11 @@ export async function seedCohort(opts: { now?: Date } = {}): Promise<SeedResult>
       password,
     });
     users[key] = u.id;
+    // Everyone has accepted consent except `new`, which keeps the consent page demo-able.
+    if (key !== "new") {
+      const c = await admin.from("profiles").update({ consented_at: now.toISOString() }).eq("id", u.id);
+      if (c.error) throw new Error(`seed consent ${key}: ${c.error.message}`);
+    }
   }
 
   const others = [

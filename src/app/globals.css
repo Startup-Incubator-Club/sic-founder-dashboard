@@ -26,3 +26,15 @@ fieldset { border: 1px solid #ccc; border-radius: 6px; padding: 8px 12px; }
 .radio input { width: auto; }
 .legend { list-style: none; padding: 0; margin: 4px 0 0; }
 .tier-item p { margin: 0 0 4px; }
+body { overflow-wrap: anywhere; }
+img, svg, video { max-width: 100%; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+table { border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #ddd; }
+.consent { padding-left: 20px; }
+.consent li { margin-bottom: 8px; }
+.nav button.link, .nav a { min-height: 40px; }
+@media (max-width: 480px) {
+  .grid2 { grid-template-columns: 1fr; }
+  .form button, main > form > button, section > form > button { width: 100%; }
+}
