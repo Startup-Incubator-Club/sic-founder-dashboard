@@ -1,19 +1,18 @@
 import Link from "next/link";
-import { comparison } from "@/lib/agents/comparison";
+import { agreementSummary, comparison } from "@/lib/agents/comparison";
 import { auditRead } from "@/lib/data/teamData";
 import { requireStaffCtx } from "../guard";
 
 export const dynamic = "force-dynamic";
 
-const LABEL: Record<string, string> = { pass: "Pass", sprint_again: "Sprint again", none: "No verdict" };
+const LABEL: Record<string, string> = { pass: "Pass", sprint_again: "Sprint again", none: "no verdict" };
 
 export default async function ComparePage() {
   const ctx = await requireStaffCtx();
   const rows = await comparison(ctx);
   // Listing a team's outcomes is a read of that team: log it once per team.
   for (const teamId of new Set(rows.map((r) => r.teamId))) await auditRead(ctx, teamId, "comparison");
-  const agreed = rows.filter((r) => r.agree).length;
-  const pct = rows.length === 0 ? 0 : Math.round((agreed / rows.length) * 100);
+  const sum = agreementSummary(rows);
 
   return (
     <main>
@@ -27,8 +26,10 @@ export default async function ComparePage() {
       ) : (
         <>
           <p>
-            Agreement: {agreed} of {rows.length} ({pct}%)
+            Agreement:{" "}
+            {sum.pct === null ? "n/a (no verdicts yet)" : `${sum.agree} of ${sum.withVerdict} (${sum.pct}%)`}
           </p>
+          {sum.missing > 0 && <p className="muted">{sum.missing} decided without a verdict, not counted above.</p>}
           {rows.map((r) => (
             <article key={r.submissionId} className="card">
               <p>
@@ -36,7 +37,7 @@ export default async function ComparePage() {
               </p>
               <p>
                 Committee: {LABEL[r.human] ?? r.human}. Shadow agent: {LABEL[r.shadow] ?? r.shadow}.{" "}
-                {r.agree ? "They agree." : "They differ."}
+                {r.shadow === "none" ? "Not compared." : r.agree ? "They agree." : "They differ."}
               </p>
               <p className="muted">
                 Earlier advice followed:{" "}

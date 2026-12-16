@@ -31,7 +31,8 @@ export async function comparison(ctx: Ctx): Promise<ComparisonRow[]> {
   };
   const decisions = ((decs.data ?? []) as unknown as Dec[]).flatMap((d) => {
     const s = Array.isArray(d.gate_submissions) ? d.gate_submissions[0] : d.gate_submissions;
-    return s ? [{ ...d, sub: s }] : [];
+    // The showcase (tier 5) is diagnostic and has no shadow by design: it is not compared.
+    return s && s.tier <= 4 ? [{ ...d, sub: s }] : [];
   });
   if (decisions.length === 0) return [];
 
@@ -68,4 +69,25 @@ export async function comparison(ctx: Ctx): Promise<ComparisonRow[]> {
       adviceFollowedRate: scores.length === 0 ? null : scores.reduce((a, b) => a + b, 0) / scores.length,
     };
   });
+}
+
+export type AgreementSummary = {
+  /** Rows that have a shadow verdict: the only ones agreement is measured over. */
+  withVerdict: number;
+  agree: number;
+  /** Decided rows with no verdict (failed or timed-out shadow run). Left out of the agreement figure. */
+  missing: number;
+  /** Whole percent, or null when no row has a verdict. */
+  pct: number | null;
+};
+
+export function agreementSummary(rows: Pick<ComparisonRow, "shadow" | "agree">[]): AgreementSummary {
+  const scored = rows.filter((r) => r.shadow !== "none");
+  const agree = scored.filter((r) => r.agree).length;
+  return {
+    withVerdict: scored.length,
+    agree,
+    missing: rows.length - scored.length,
+    pct: scored.length === 0 ? null : Math.round((agree / scored.length) * 100),
+  };
 }

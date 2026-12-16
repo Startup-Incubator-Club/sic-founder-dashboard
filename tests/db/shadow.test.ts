@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { comparison } from "@/lib/agents/comparison";
+import { agreementSummary, comparison } from "@/lib/agents/comparison";
 import { ctxFromClient } from "@/lib/data/ctx";
 import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
 
@@ -102,6 +102,22 @@ describe("shadow_verdicts", { timeout: 30_000 }, () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ submissionId: sub, teamId: team, tier: 2, human: "pass", shadow: "pass", agree: true });
     expect(rows[0].adviceFollowedRate).toBeNull();
+  });
+
+  it("comparison leaves out tier 5, and agreement is measured only over rows with a verdict", async () => {
+    await decide(sub, "pass");
+    const showcase = await addSubmission(team, 5);
+    await decide(showcase, "pass");
+    const missing = await addSubmission(team, 3);
+    await decide(missing, "pass");
+    const rows = await comparison(await ctxFromClient(await asUser(staff)));
+    expect(rows.map((r) => r.submissionId).sort()).toEqual([sub, missing].sort());
+    expect(agreementSummary(rows)).toEqual({ withVerdict: 1, agree: 1, missing: 1, pct: 100 });
+  });
+
+  it("agreementSummary gives null, never NaN, when nothing has a verdict", () => {
+    expect(agreementSummary([])).toEqual({ withVerdict: 0, agree: 0, missing: 0, pct: null });
+    expect(agreementSummary([{ shadow: "none", agree: false }])).toEqual({ withVerdict: 0, agree: 0, missing: 1, pct: null });
   });
 
   it("comparison reports disagreement, a missing verdict, and the advice-followed rate", async () => {
