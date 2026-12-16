@@ -11,7 +11,7 @@ let counter = 0;
 
 export async function createTestUser(
   role: TestRole,
-  opts: { name?: string; email?: string; teamId?: string } = {},
+  opts: { name?: string; email?: string; teamId?: string; password?: string } = {},
 ): Promise<{ id: string; email: string }> {
   const admin = adminClient();
   counter += 1;
@@ -21,7 +21,7 @@ export async function createTestUser(
 
   const { data, error } = await admin.auth.admin.createUser({
     email,
-    password: TEST_PASSWORD,
+    password: opts.password ?? TEST_PASSWORD,
     email_confirm: true,
   });
   if (error || !data.user) throw new Error(`createUser failed: ${error?.message}`);
