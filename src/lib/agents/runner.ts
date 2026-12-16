@@ -59,6 +59,7 @@ type Outcome = { created: number; discarded: number; error: string | null };
 
 async function runOne(
   teamId: string,
+  batchId: string,
   advisor: Advisor,
   data: TeamData,
   llm: LlmClient,
@@ -77,6 +78,7 @@ async function runOne(
         .insert(
           valid.map((c) => ({
             team_id: teamId,
+            batch_id: batchId,
             agent: advisor.name,
             claim: c.claim,
             reasoning: c.reasoning,
@@ -111,7 +113,7 @@ export async function runAdvisors(
   const results = await Promise.all(
     advisors.map(async (advisor) => {
       const startedAt = new Date().toISOString();
-      const out = await runOne(teamId, advisor, data, llm);
+      const out = await runOne(teamId, batchId, advisor, data, llm);
       return { advisor, startedAt, out };
     }),
   );

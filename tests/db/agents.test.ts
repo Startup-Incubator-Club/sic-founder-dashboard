@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
 
@@ -16,6 +17,7 @@ beforeEach(async () => {
   const cards = await admin.from("advisor_cards").insert(
     [teamA, teamB].map((team_id) => ({
       team_id,
+      batch_id: randomUUID(),
       agent: "data_quality",
       claim: "Not enough data to say.",
       reasoning: "r",
@@ -48,6 +50,7 @@ describe("advisor_cards and agent_runs RLS", () => {
     const client = await asUser(founder.id);
     const { error } = await client.from("advisor_cards").insert({
       team_id: teamA,
+      batch_id: randomUUID(),
       agent: "data_quality",
       claim: "x",
       reasoning: "y",

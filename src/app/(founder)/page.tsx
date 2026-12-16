@@ -18,7 +18,7 @@ export default async function HomePage() {
   const data = await getTeamData(ctx, teamId);
   const { data: saved } = await (await serverClient())
     .from("advisor_cards")
-    .select("id, agent, claim, reasoning, confidence, cites, created_at")
+    .select("id, batch_id, agent, claim, reasoning, confidence, cites, created_at")
     .eq("team_id", teamId)
     .order("created_at", { ascending: false })
     .limit(50);

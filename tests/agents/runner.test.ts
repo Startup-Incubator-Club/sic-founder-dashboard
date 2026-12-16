@@ -112,6 +112,17 @@ describe("demoLlm", () => {
 });
 
 describe("runAdvisors", () => {
+  it("runAdvisors stamps one batch_id on all cards of a run", async () => {
+    const id = await firstId("interviews", teams.strong);
+    const llm = fakeLlm(FOUR.map(() => cardCiting("interviews", id)));
+    await runAdvisors(teams.strong, "new_data", llm, FOUR);
+    const { data: cards } = await adminClient().from("advisor_cards").select("batch_id").eq("team_id", teams.strong);
+    const runs = await runRows(teams.strong);
+    expect(cards).toHaveLength(4);
+    expect(new Set(cards!.map((c) => c.batch_id)).size).toBe(1);
+    expect(cards![0].batch_id).toBe(runs[0].batch_id);
+  });
+
   it("runner stops with skipped cap after 8 runs in 24h", async () => {
     const teamId = teams.strong;
     const advisor = [testAdvisor("data_quality")];

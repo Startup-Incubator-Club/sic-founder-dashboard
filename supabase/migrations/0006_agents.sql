@@ -10,6 +10,7 @@
 create table advisor_cards (
   id uuid primary key default gen_random_uuid(),
   team_id uuid not null references teams (id) on delete cascade,
+  batch_id uuid not null, -- one runAdvisors call; same value as agent_runs.batch_id
   agent text not null check (agent in ('data_quality', 'experiment_coach', 'decision_advisor', 'gate_readiness')),
   claim text not null,
   reasoning text not null,

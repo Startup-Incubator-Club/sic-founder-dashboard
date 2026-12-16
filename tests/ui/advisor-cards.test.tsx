@@ -55,14 +55,15 @@ describe("advisor cards", () => {
     expect(citeLabel({ table: "interviews", id: "gone" }, data)).toBe("a row that is no longer there");
   });
 
-  it("newestBatch keeps only the newest run's cards, newest first, and is empty for no cards", () => {
-    const c = (id: string, at: string) => ({ id, created_at: at });
+  it("home shows only the newest batch of advisor cards", () => {
+    const c = (id: string, batch_id: string, created_at: string) => ({ id, batch_id, created_at });
     expect(newestBatch([])).toEqual([]);
     const out = newestBatch([
-      c("old", "2027-01-01T10:00:00Z"),
-      c("a", "2027-02-01T10:00:00Z"),
-      c("b", "2027-02-01T10:00:40Z"),
+      c("old1", "b1", "2027-02-01T10:00:00Z"),
+      c("old2", "b1", "2027-02-01T10:00:02Z"),
+      c("new1", "b2", "2027-02-01T10:00:05Z"),
+      c("new2", "b2", "2027-02-01T10:00:06Z"),
     ]);
-    expect(out.map((x) => x.id)).toEqual(["b", "a"]);
+    expect(out.map((x) => x.id)).toEqual(["new2", "new1"]);
   });
 });

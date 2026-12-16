@@ -1,14 +1,10 @@
 import type { TeamData } from "@/lib/data/types";
 
-/** One run's cards are saved within seconds of each other; a later run is much further away. */
-const BATCH_WINDOW_MS = 10 * 60_000;
-
-/** The newest run's cards, newest first. Input order does not matter. */
-export function newestBatch<T extends { created_at: string }>(rows: T[]): T[] {
+/** The newest run's cards (all rows sharing the newest card's batch_id), newest first. */
+export function newestBatch<T extends { batch_id: string; created_at: string }>(rows: T[]): T[] {
   const sorted = [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
   if (sorted.length === 0) return [];
-  const newest = new Date(sorted[0].created_at).getTime();
-  return sorted.filter((r) => newest - new Date(r.created_at).getTime() <= BATCH_WINDOW_MS);
+  return sorted.filter((r) => r.batch_id === sorted[0].batch_id);
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
