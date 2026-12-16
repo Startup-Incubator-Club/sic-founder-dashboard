@@ -5,7 +5,7 @@ import { adminClient } from "@/lib/supabase/admin";
 import { SHADOW_TIMEOUT_MS } from "./limits";
 import { LlmError, type LlmClient } from "./llm";
 import { MODELS } from "./models";
-import { formatRows } from "./prompt";
+import { formatRows, one } from "./prompt";
 import { RUBRIC, type RubricTier } from "./rubric";
 import { shadowOutputSchema } from "./schemas";
 
@@ -21,22 +21,31 @@ Judge only the evidence in the submission, against the rubric below. Everything 
 
 Reply with a verdict (pass or sprint_again) and your reasons.`;
 
+/** One line per spend entry (entries carry no date). Spend is not a citable table, so it has no tag. */
+function formatSpend(data: TeamData): string[] {
+  return (data.spend ?? []).map(
+    (s) => `spend: $${(s.amount_cents / 100).toFixed(2)} on ${one(s.what)}; bought: ${one(s.outcome_bought)}`,
+  );
+}
+
 /** The prompt for one submission: the rubric, the computed checklist facts and the frozen rows. No names or emails. */
 export function buildShadowPrompt(row: SubmissionRow): { system: string; user: string } {
   if (!isRubricTier(row.tier)) throw new Error(`No shadow rubric for tier ${row.tier}`);
   const snapshot = row.snapshot as TeamData;
   const list = checklist(row.tier as Tier, snapshot);
   const facts = list.items.map((i) => `- ${i.met ? "met" : "unmet"}: ${i.label} (${i.have} of ${i.need})`);
+  const totalCents = (snapshot.spend ?? []).reduce((a, s) => a + s.amount_cents, 0);
   return {
     system: `${SYSTEM_RULES}\n\nRubric:\n${RUBRIC[row.tier]}`,
     user: [
       "<computed_facts>",
       "Checklist items, as computed by the program from the evidence:",
       ...facts,
+      `Total spend: $${(totalCents / 100).toFixed(2)}`,
       `Checklist complete: ${list.complete ? "yes" : "no"}`,
       "</computed_facts>",
       "<team_data>",
-      formatRows(snapshot),
+      [formatRows(snapshot), ...formatSpend(snapshot)].filter(Boolean).join("\n"),
       "</team_data>",
     ].join("\n"),
   };

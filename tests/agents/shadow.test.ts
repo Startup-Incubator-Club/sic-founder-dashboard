@@ -78,6 +78,19 @@ describe("runShadow", () => {
     expect(seen.timeoutMs).toBe(SHADOW_TIMEOUT_MS);
   });
 
+  it("runShadow prompt includes the team's spend entries", async () => {
+    const teamId = teams.strong;
+    const ins = await adminClient()
+      .from("spend_entries")
+      .insert({ team_id: teamId, amount_cents: 12345, what: "Zebra prototype <b>", outcome_bought: "Unique outcome text" });
+    if (ins.error) throw new Error(ins.error.message);
+    const id = await submissionFor(teamId, 2);
+    const row = (await adminClient().from("gate_submissions").select("*").eq("id", id).single()).data!;
+    const { user } = buildShadowPrompt(row);
+    expect(user).toContain("$123.45 on Zebra prototype ‹b›; bought: Unique outcome text");
+    expect(user).toContain("Total spend: $");
+  });
+
   it("runShadow is idempotent (second call does not create a second verdict)", async () => {
     const id = await submissionFor(teams.strong, 2);
     const llm = fakeLlm([OK, { verdict: "sprint_again", reasons: "second" }]);

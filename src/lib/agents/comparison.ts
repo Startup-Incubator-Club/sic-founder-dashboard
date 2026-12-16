@@ -3,6 +3,7 @@ import type { Ctx } from "@/lib/data/ctx";
 export type ComparisonRow = {
   submissionId: string;
   teamId: string;
+  teamName: string;
   tier: number;
   decidedAt: string;
   human: string;
@@ -34,12 +35,15 @@ export async function comparison(ctx: Ctx): Promise<ComparisonRow[]> {
   });
   if (decisions.length === 0) return [];
 
-  const [verdicts, advice] = await Promise.all([
+  const [teams, verdicts, advice] = await Promise.all([
+    ctx.db.from("teams").select("id, name"),
     ctx.db.from("shadow_verdicts").select("submission_id, verdict"),
     ctx.db.from("decisions").select("team_id, advice_followed, created_at").not("advice_followed", "is", null),
   ]);
+  if (teams.error) throw new Error(`Could not read teams: ${teams.error.message}`);
   if (verdicts.error) throw new Error(`Could not read shadow verdicts: ${verdicts.error.message}`);
   if (advice.error) throw new Error(`Could not read decisions: ${advice.error.message}`);
+  const nameOf = new Map((teams.data ?? []).map((t) => [t.id as string, t.name as string]));
   const verdictOf = new Map((verdicts.data ?? []).map((v) => [v.submission_id as string, v.verdict as string]));
 
   return decisions.map((d) => {
@@ -55,6 +59,7 @@ export async function comparison(ctx: Ctx): Promise<ComparisonRow[]> {
     return {
       submissionId: d.submission_id,
       teamId: d.sub.team_id,
+      teamName: nameOf.get(d.sub.team_id) ?? "Unknown team",
       tier: d.sub.tier,
       decidedAt: d.decided_at,
       human: d.result,

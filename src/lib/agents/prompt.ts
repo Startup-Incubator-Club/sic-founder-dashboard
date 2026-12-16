@@ -11,7 +11,7 @@ Rules:
 - Never decide for the founder. Offer what the evidence suggests and what to look at next; the decision is theirs.`;
 
 /** Founder text on one line, with angle brackets swapped for look-alikes so it can never open or close a tag. */
-const one = (s: string | null | undefined) =>
+export const one = (s: string | null | undefined) =>
   (s ?? "").replace(/</g, "\u2039").replace(/>/g, "\u203a").replace(/\s+/g, " ").trim() || "-";
 
 /** One line per row, starting with its [table:uuid] tag. Row content only: no names, emails or profiles. */

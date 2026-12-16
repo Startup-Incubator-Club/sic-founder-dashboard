@@ -32,7 +32,7 @@ export default async function ComparePage() {
           {rows.map((r) => (
             <article key={r.submissionId} className="card">
               <p>
-                <Link href={`/staff/founder/${r.teamId}`}>Team</Link> <strong>Tier {r.tier}</strong> <span className="muted">decided {r.decidedAt.slice(0, 10)}</span>
+                <Link href={`/staff/founder/${r.teamId}`}><strong>{r.teamName}</strong></Link> Tier {r.tier} <span className="muted">decided {r.decidedAt.slice(0, 10)}</span>
               </p>
               <p>
                 Committee: {LABEL[r.human] ?? r.human}. Shadow agent: {LABEL[r.shadow] ?? r.shadow}.{" "}
