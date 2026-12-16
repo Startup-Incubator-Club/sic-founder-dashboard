@@ -7,7 +7,7 @@ vi.mock("@/lib/email/send", () => ({ sendEmail: vi.fn(async () => undefined) }))
 
 import { sendEmail } from "@/lib/email/send";
 import { createTeam, inviteUser } from "@/lib/invites/invite";
-import { GENERIC_LINK_MESSAGE, requestSignInLink } from "@/lib/invites/signInLink";
+import { GENERIC_LINK_MESSAGE, LINK_COOLDOWN_MS, requestSignInLink } from "@/lib/invites/signInLink";
 import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
 
 const admin = adminClient();
@@ -229,5 +229,45 @@ describe("sign-in links", () => {
     expect(send.mock.calls[0][0].to).toBe("listed@test.local");
     expect(send.mock.calls[0][0].text).toContain("/auth/confirm?token_hash=");
     expect(send.mock.calls[0][0].text).toContain("type=magiclink");
+  });
+
+  it("a second request inside the cooldown sends nothing; one after it sends again", async () => {
+    const u = await createTestUser("founder", { teamId, email: "cool@test.local" });
+    await requestSignInLink("cool@test.local");
+    expect(send).toHaveBeenCalledTimes(1);
+    const stamped = await admin.from("profiles").select("last_link_sent_at").eq("id", u.id).single();
+    expect(stamped.data!.last_link_sent_at).not.toBeNull();
+
+    expect(await requestSignInLink("cool@test.local")).toBe(GENERIC_LINK_MESSAGE);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    const past = new Date(Date.now() - LINK_COOLDOWN_MS - 1000).toISOString();
+    await admin.from("profiles").update({ last_link_sent_at: past }).eq("id", u.id);
+    await requestSignInLink("cool@test.local");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("emails say the link expires in 1 hour and where to ask for a new one", async () => {
+    await createTestUser("founder", { teamId, email: "words@test.local" });
+    await requestSignInLink("words@test.local");
+    const staff = await createTestUser("staff");
+    await inviteUser(await ctxFor(staff.id), "fresh@test.local", "reviewer");
+    for (const [mail] of send.mock.calls) {
+      expect(mail.text).toContain("expires in 1 hour");
+      expect(mail.text).toContain('"Email me a sign-in link"');
+      expect(mail.text).toContain("http://localhost:3000/login");
+    }
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("a failed send is logged by message only, never the link", async () => {
+    await createTestUser("founder", { teamId, email: "fail@test.local" });
+    send.mockRejectedValueOnce(new Error("Email is not configured"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await requestSignInLink("fail@test.local")).toBe(GENERIC_LINK_MESSAGE);
+    const logged = err.mock.calls.flat().join(" ");
+    expect(logged).toContain("Email is not configured");
+    expect(logged).not.toContain("token_hash");
+    err.mockRestore();
   });
 });

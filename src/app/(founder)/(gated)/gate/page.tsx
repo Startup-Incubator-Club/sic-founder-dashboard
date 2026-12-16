@@ -10,6 +10,8 @@ import { founderTeamId } from "../../team";
 import { SubmitGateForm } from "./SubmitGateForm";
 
 export const dynamic = "force-dynamic";
+// The submit action runs here; the submit plus the 180 s shadow in after() must fit.
+export const maxDuration = 300;
 
 function Status({ sub }: { sub: SubmissionStatus }) {
   if (!sub.decision) {

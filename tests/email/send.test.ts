@@ -37,4 +37,22 @@ describe("sendEmail", () => {
     });
     await expect(sendEmail({ to: "a@b.c", subject: "Hi", text: "t" })).rejects.toThrow();
   });
+
+  it("throws on a deployed site (VERCEL set) when EMAIL_MODE is not real, and never logs the text", async () => {
+    vi.stubEnv("EMAIL_MODE", "");
+    vi.stubEnv("VERCEL", "1");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await expect(sendEmail({ to: "a@b.c", subject: "Hi", text: "secret-link" })).rejects.toThrow(
+      "Email is not configured: set EMAIL_MODE=real on deployed sites",
+    );
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("still logs locally when VERCEL is unset", async () => {
+    vi.stubEnv("EMAIL_MODE", "");
+    vi.stubEnv("VERCEL", "");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await sendEmail({ to: "a@b.c", subject: "Hi", text: "local-link" });
+    expect(log.mock.calls.flat().join("\n")).toContain("local-link");
+  });
 });

@@ -1,7 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { requestSignInLink } from "@/lib/invites/signInLink";
+import { after } from "next/server";
+import { GENERIC_LINK_MESSAGE, requestSignInLink } from "@/lib/invites/signInLink";
 import { serverClient } from "@/lib/supabase/server";
 import type { FormState } from "../(founder)/(gated)/log/form-state";
 
@@ -15,11 +16,15 @@ export async function signIn(_prev: FormState, form: FormData): Promise<FormStat
   redirect("/");
 }
 
-/** Always answers the same way, so it cannot be used to find out who is on the list. */
+/**
+ * Always answers the same way, immediately: the lookup and send run after the response, so
+ * response time cannot be used to find out who is on the list.
+ */
 export async function emailSignInLink(_prev: FormState, form: FormData): Promise<FormState> {
   const email = String(form.get("email") ?? "").trim();
   if (!email) return { ok: false, message: "Enter your email." };
-  return { ok: true, message: await requestSignInLink(email) };
+  after(() => requestSignInLink(email));
+  return { ok: true, message: GENERIC_LINK_MESSAGE };
 }
 
 export async function signOut(): Promise<void> {

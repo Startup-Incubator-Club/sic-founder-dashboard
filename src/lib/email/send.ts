@@ -6,6 +6,8 @@ export type Email = { to: string; subject: string; text: string };
  */
 export async function sendEmail({ to, subject, text }: Email): Promise<void> {
   if (process.env.EMAIL_MODE !== "real") {
+    // VERCEL, not NODE_ENV: local `next start` is production too. The text holds a live sign-in link.
+    if (process.env.VERCEL) throw new Error("Email is not configured: set EMAIL_MODE=real on deployed sites");
     console.log(`[email:fake] to=${to} subject=${subject}\n${text}`);
     return;
   }
