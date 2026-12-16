@@ -1,0 +1,80 @@
+export type Role = "founder" | "staff" | "keshif" | "reviewer";
+export type MetricStage = "acquisition" | "onboarding" | "use" | "repeat";
+export type DecisionOutcome = "persist" | "pivot" | "stop";
+export type AdviceFollowed = "followed" | "partly" | "ignored" | "none_shown";
+
+export type Team = {
+  id: string;
+  name: string;
+  tier: number;
+  llc_formed: boolean;
+  showcase_notes: string | null;
+};
+
+export type Interview = {
+  id: string;
+  team_id: string;
+  held_on: string;
+  person: string;
+  notes: string | null;
+  quotes: string | null;
+  assumption: string | null;
+};
+
+export type Experiment = {
+  id: string;
+  team_id: string;
+  hypothesis: string;
+  test: string | null;
+  success_bar: string | null;
+  status: "open" | "done";
+  result: string | null;
+  data: string | null;
+  created_at: string;
+};
+
+/** A metric_points row. (`MetricPoint` is reserved for the ingest shape.) */
+export type MetricRow = {
+  id: string;
+  team_id: string;
+  metric: string;
+  stage: MetricStage;
+  value: number;
+  period_start: string;
+  source: string;
+};
+
+export type Decision = {
+  id: string;
+  team_id: string;
+  experiment_id: string | null;
+  outcome: DecisionOutcome;
+  reason: string | null;
+  advice_followed: AdviceFollowed | null;
+  created_at: string;
+};
+
+export type SpendEntry = {
+  id: string;
+  team_id: string;
+  amount_cents: number;
+  what: string;
+  outcome_bought: string | null;
+};
+
+export type AuditEntry = {
+  id: string;
+  reader_id: string;
+  team_id: string;
+  at: string;
+  what: string;
+};
+
+export type TeamData = {
+  team: Team;
+  interviews: Interview[];
+  experiments: Experiment[];
+  metrics: MetricRow[];
+  decisions: Decision[];
+  spend: SpendEntry[];
+};
