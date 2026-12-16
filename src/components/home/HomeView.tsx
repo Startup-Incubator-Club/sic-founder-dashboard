@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { Funnel } from "@/components/charts/Funnel";
 import { Pace } from "@/components/charts/Pace";
@@ -14,12 +15,15 @@ export function HomeView({
   teamName,
   openExperiments,
   advisorSlot,
+  readOnly = false,
 }: {
   snapshot: Snapshot;
   teamName: string;
   /** Experiments the founder can record a decision about (status shown in the picker). */
   openExperiments: DecisionExperiment[];
   advisorSlot: ReactNode;
+  /** Staff view: no decision box. */
+  readOnly?: boolean;
 }) {
   return (
     <main>
@@ -43,6 +47,11 @@ export function HomeView({
         <Pace data={snapshot.interviewsPerWeek} />
         <h3>Toward your next tier</h3>
         <TierProgress items={snapshot.tierProgress} />
+        {!readOnly && (
+          <p>
+            <Link href="/access">Who has looked at your data</Link>
+          </p>
+        )}
       </section>
 
       <section>
@@ -52,14 +61,16 @@ export function HomeView({
         )}
       </section>
 
-      <section>
-        <h2>Your decision</h2>
-        <p className="muted">
-          Persist, pivot or stop. It is your call, and what you write here is what your next
-          experiment starts from.
-        </p>
-        <DecisionBox experiments={openExperiments} />
-      </section>
+      {!readOnly && (
+        <section>
+          <h2>Your decision</h2>
+          <p className="muted">
+            Persist, pivot or stop. It is your call, and what you write here is what your next
+            experiment starts from.
+          </p>
+          <DecisionBox experiments={openExperiments} />
+        </section>
+      )}
     </main>
   );
 }

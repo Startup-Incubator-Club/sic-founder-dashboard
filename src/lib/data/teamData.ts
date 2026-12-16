@@ -41,15 +41,23 @@ export async function loadTeamData(db: SupabaseClient, teamId: string): Promise<
   };
 }
 
+/** Logs a non-founder read of a team's data (service role: clients cannot write audit_log). */
+export async function auditRead(ctx: Ctx, teamId: string, what: string): Promise<void> {
+  if (ctx.role === "founder") return;
+  const { error } = await adminClient()
+    .from("audit_log")
+    .insert({ reader_id: ctx.userId, team_id: teamId, what });
+  if (error) throw new Error(`Could not write audit log: ${error.message}`);
+}
+
 /** The one read path for app code. Non-founder reads are logged before data is returned. */
-export async function getTeamData(ctx: Ctx, teamId: string): Promise<TeamData> {
+export async function getTeamData(
+  ctx: Ctx,
+  teamId: string,
+  what = "team_data",
+): Promise<TeamData> {
   const data = await loadTeamData(ctx.db, teamId);
-  if (ctx.role !== "founder") {
-    const { error } = await adminClient()
-      .from("audit_log")
-      .insert({ reader_id: ctx.userId, team_id: teamId, what: "team_data" });
-    if (error) throw new Error(`Could not write audit log: ${error.message}`);
-  }
+  await auditRead(ctx, teamId, what);
   return data;
 }
 
