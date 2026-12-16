@@ -1,4 +1,7 @@
 import type { Advisor } from "../runner";
+import { dataQuality } from "./dataQuality";
+import { decisionAdvisor } from "./decisionAdvisor";
+import { experimentCoach } from "./experimentCoach";
+import { gateReadiness } from "./gateReadiness";
 
-/** Task 10 registers the four advisors here. */
-export const ADVISORS: Advisor[] = [];
+export const ADVISORS: Advisor[] = [dataQuality, experimentCoach, decisionAdvisor, gateReadiness];

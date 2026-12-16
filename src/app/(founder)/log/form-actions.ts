@@ -41,7 +41,11 @@ function fail(e: unknown): FormState {
 
 /** After the response is sent, let the advisors look at the new data. Failures never reach the founder. */
 function adviseAfter(teamId: string) {
-  after(() => runAdvisors(teamId, "new_data", llmFromEnv()).catch(() => {}));
+  try {
+    after(() => runAdvisors(teamId, "new_data", llmFromEnv()).catch(() => {}));
+  } catch {
+    // Scheduling is best effort: a saved row must never be reported as failed.
+  }
 }
 
 const text = (f: FormData, k: string) => {
@@ -128,20 +132,21 @@ export async function submitCsv(_prev: FormState, form: FormData): Promise<FormS
   let content = text(form, "csv");
   if (file instanceof File && file.size > 0) content = await file.text();
   if (!content.trim()) return { ok: false, message: "Choose a file or paste your CSV first." };
+  let r: Awaited<ReturnType<typeof uploadMetricsCsv>>;
   try {
-    const r = await uploadMetricsCsv(ctx, teamId, content, {
+    r = await uploadMetricsCsv(ctx, teamId, content, {
       metric: text(form, "col_metric") || "metric",
       stage: text(form, "col_stage") || "stage",
       value: text(form, "col_value") || "value",
       periodStart: text(form, "col_period_start") || "period_start",
     });
-    if (!r.ok) {
-      return { ok: false, message: "Nothing was imported. Fix these and try again.", rowErrors: r.errors };
-    }
-    adviseAfter(teamId);
-    revalidatePath("/log/metrics");
-    return { ok: true, message: `Imported ${r.inserted} row${r.inserted === 1 ? "" : "s"}.` };
   } catch (e) {
     return fail(e);
   }
+  if (!r.ok) {
+    return { ok: false, message: "Nothing was imported. Fix these and try again.", rowErrors: r.errors };
+  }
+  adviseAfter(teamId);
+  revalidatePath("/log/metrics");
+  return { ok: true, message: `Imported ${r.inserted} row${r.inserted === 1 ? "" : "s"}.` };
 }

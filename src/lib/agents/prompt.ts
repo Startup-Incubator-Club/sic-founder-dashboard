@@ -10,7 +10,9 @@ Rules:
 - Never invent numbers, quotes or rows. Use only what is in the data.
 - Never decide for the founder. Offer what the evidence suggests and what to look at next; the decision is theirs.`;
 
-const one = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim() || "-";
+/** Founder text on one line, with angle brackets swapped for look-alikes so it can never open or close a tag. */
+const one = (s: string | null | undefined) =>
+  (s ?? "").replace(/</g, "\u2039").replace(/>/g, "\u203a").replace(/\s+/g, " ").trim() || "-";
 
 /** One line per row, starting with its [table:uuid] tag. Row content only: no names, emails or profiles. */
 export function formatRows(data: TeamData): string {
@@ -27,7 +29,7 @@ export function formatRows(data: TeamData): string {
   }
   for (const m of data.metrics) {
     lines.push(
-      `[metric_points:${m.id}] ${m.metric} (${m.stage}) = ${m.value} for period starting ${m.period_start}; source: ${m.source}`,
+      `[metric_points:${m.id}] ${one(m.metric)} (${m.stage}) = ${m.value} for period starting ${m.period_start}; source: ${m.source}`,
     );
   }
   for (const d of data.decisions) {
