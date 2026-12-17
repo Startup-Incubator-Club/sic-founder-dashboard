@@ -7,6 +7,7 @@ import { latestSubmission, type SubmissionStatus } from "@/lib/gates/submit";
 import type { Tier } from "@/lib/gates/tiers";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "../../team";
+import { LlcForm, ShowcaseNotesForm } from "./AttestForms";
 import { SubmitGateForm } from "./SubmitGateForm";
 
 export const dynamic = "force-dynamic";
@@ -99,6 +100,20 @@ export default async function GatePage() {
         <h2>Checklist</h2>
         <TierProgress items={list.items} />
       </section>
+
+      {next === 2 && (
+        <section>
+          <h2>Your LLC</h2>
+          <p className="muted">You confirm this yourself; the committee sees your answer with your evidence.</p>
+          <LlcForm formed={data.team.llc_formed} />
+        </section>
+      )}
+      {next === 5 && (
+        <section>
+          <h2>Showcase notes</h2>
+          <ShowcaseNotesForm notes={data.team.showcase_notes ?? ""} />
+        </section>
+      )}
 
       {!waiting && (
         <section>

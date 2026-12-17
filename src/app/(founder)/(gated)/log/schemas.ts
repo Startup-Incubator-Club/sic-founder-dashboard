@@ -35,3 +35,32 @@ export const CompletionInput = z.object({
   result: required("result"),
 });
 export type CompletionInput = z.infer<typeof CompletionInput>;
+
+/** Dollars as typed ("12.50", "$1,200"); stored as whole cents. Negative amounts are rejected. */
+export const SPEND_MAX_DOLLARS = 1_000_000;
+
+function dollarsToCents(raw: string): number | null {
+  const cleaned = raw.trim().replace(/^\$/, "").replace(/,/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  return Math.round(Number(cleaned) * 100);
+}
+
+export const SpendInput = z
+  .object({
+    amount: z.string().trim().min(1, "amount is required"),
+    what: required("what it was for"),
+    outcome_bought: optionalText,
+  })
+  .transform((v, ctx) => {
+    const cents = dollarsToCents(v.amount);
+    if (cents === null) {
+      ctx.addIssue({ code: "custom", path: ["amount"], message: "amount must be dollars, like 12.50 (not negative)" });
+      return z.NEVER;
+    }
+    if (cents > SPEND_MAX_DOLLARS * 100) {
+      ctx.addIssue({ code: "custom", path: ["amount"], message: "amount is too large" });
+      return z.NEVER;
+    }
+    return { amount_cents: cents, what: v.what, outcome_bought: v.outcome_bought };
+  });
+export type SpendInput = z.input<typeof SpendInput>;

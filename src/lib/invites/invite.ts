@@ -76,7 +76,13 @@ export async function inviteUser(ctx: Ctx, rawEmail: string, role: Role, teamId?
   const profile = await admin
     .from("profiles")
     .insert({ id: userId, role, email, name: email.split("@")[0] });
-  if (profile.error) throw new Error(`Could not create the profile: ${profile.error.message}`);
+  if (profile.error) {
+    // generateLink('invite') already created the auth user. Remove it so a retry starts clean
+    // instead of finding an auth user with no profile.
+    const del = await admin.auth.admin.deleteUser(userId);
+    if (del.error) console.error(`invite cleanup failed for ${email}: ${del.error.message}`);
+    throw new Error(`Could not create the profile: ${profile.error.message}`);
+  }
   if (role === "founder") {
     const seat = await admin.from("team_members").insert({ team_id: teamId, user_id: userId });
     if (seat.error) throw new Error(`Could not add the founder to the team: ${seat.error.message}`);

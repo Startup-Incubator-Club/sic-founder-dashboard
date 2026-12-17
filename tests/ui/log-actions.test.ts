@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ctxFromClient } from "@/lib/data/ctx";
+import { loadTeamData } from "@/lib/data/teamData";
 import {
   addExperiment,
   addInterview,
   addMetricPoint,
+  addSpend,
   completeExperiment,
   uploadMetricsCsv,
 } from "@/app/(founder)/(gated)/log/actions";
@@ -125,5 +127,39 @@ describe("log actions", () => {
     expect(r).toEqual({ ok: true, inserted: 1 });
     const { data } = await admin.from("metric_points").select("source, value").eq("team_id", teamId);
     expect(data).toEqual([{ source: "typed", value: 12 }]);
+  });
+});
+
+describe("spend logging", () => {
+  it("a founder logs spend (dollars become cents) and loadTeamData returns it", async () => {
+    const ctx = await ctxFor(founderId);
+    await addSpend(ctx, teamId, { amount: "$1,012.50", what: "Landing page ads", outcome_bought: "40 signups" });
+    const data = await loadTeamData(admin, teamId);
+    expect(data.spend).toHaveLength(1);
+    expect(data.spend[0]).toMatchObject({ amount_cents: 101250, what: "Landing page ads", outcome_bought: "40 signups" });
+  });
+
+  it("a negative or malformed amount is rejected by the schema", async () => {
+    const ctx = await ctxFor(founderId);
+    await expect(addSpend(ctx, teamId, { amount: "-5", what: "x" })).rejects.toThrow();
+    await expect(addSpend(ctx, teamId, { amount: "abc", what: "x" })).rejects.toThrow();
+    await expect(addSpend(ctx, teamId, { amount: "12.345", what: "x" })).rejects.toThrow();
+    await expect(addSpend(ctx, teamId, { amount: "5", what: "  " })).rejects.toThrow();
+    const { count } = await admin.from("spend_entries").select("*", { count: "exact", head: true });
+    expect(count).toBe(0);
+  });
+
+  it("the database rejects a negative amount_cents", async () => {
+    const { error } = await admin
+      .from("spend_entries")
+      .insert({ team_id: teamId, amount_cents: -1, what: "refund?" });
+    expect(error?.code).toBe("23514");
+  });
+
+  it("a founder cannot log spend for another team", async () => {
+    const ctx = await ctxFor(founderId);
+    await expect(addSpend(ctx, otherTeamId, { amount: "5", what: "x" })).rejects.toThrow();
+    const { count } = await admin.from("spend_entries").select("*", { count: "exact", head: true });
+    expect(count).toBe(0);
   });
 });

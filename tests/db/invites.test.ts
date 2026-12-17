@@ -271,3 +271,41 @@ describe("sign-in links", () => {
     err.mockRestore();
   });
 });
+
+describe("profile emails are unique, case-insensitively", () => {
+  it("rejects a second profile whose email differs only by case", async () => {
+    await createTestUser("staff", { email: "same@test.local" });
+    const other = await admin.auth.admin.createUser({
+      email: "other-auth@test.local",
+      password: "test-password-123!",
+      email_confirm: true,
+    });
+    const { error } = await admin
+      .from("profiles")
+      .insert({ id: other.data.user!.id, role: "reviewer", name: "Dup", email: "Same@Test.Local" });
+    expect(error?.code).toBe("23505");
+  });
+});
+
+describe("a half-failed invite can be retried", () => {
+  it("deletes the auth user it created when the profile insert fails", async () => {
+    const staff = await createTestUser("staff");
+    // A profile whose email only differs by case is invisible to the exact-match lookup, so
+    // inviteUser takes the new-user path, creates the auth user, and the profile insert then
+    // collides with the unique lower(email) index.
+    const squatter = await admin.auth.admin.createUser({
+      email: "squatter-auth@test.local",
+      password: "test-password-123!",
+      email_confirm: true,
+    });
+    await admin
+      .from("profiles")
+      .insert({ id: squatter.data.user!.id, role: "reviewer", name: "S", email: "Half@Test.Local" });
+
+    await expect(inviteUser(await ctxFor(staff.id), "half@test.local", "reviewer")).rejects.toThrow(
+      /Could not create the profile/,
+    );
+    expect(await authUserByEmail("half@test.local")).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+});

@@ -2,7 +2,7 @@
 
 import { useActionState } from "react";
 import type { FormState } from "./form-state";
-import { submitCsv, submitExperiment, submitInterview, submitMetric, submitResult } from "./form-actions";
+import { submitCsv, submitExperiment, submitInterview, submitMetric, submitResult, submitSpend } from "./form-actions";
 
 function Status({ state }: { state: FormState }) {
   return (
@@ -105,6 +105,30 @@ export function ResultForm({ experimentId }: { experimentId: string }) {
       </label>
       <Status state={state} />
       <button type="submit" disabled={pending}>{pending ? "Saving..." : "Record result"}</button>
+    </form>
+  );
+}
+
+export function SpendForm() {
+  const [state, action, pending] = useActionState<FormState, FormData>(submitSpend, {});
+  return (
+    <form action={action} className="form" key={state.ok ? "saved" : "editing"}>
+      <label>
+        Amount in dollars
+        <input name="amount" inputMode="decimal" placeholder="12.50" required />
+        <FieldError state={state} name="amount" />
+      </label>
+      <label>
+        What was it for?
+        <input name="what" required />
+        <FieldError state={state} name="what" />
+      </label>
+      <label>
+        What did it buy? <span className="hint">(optional: a result, a learning, nothing yet)</span>
+        <textarea name="outcome_bought" />
+      </label>
+      <Status state={state} />
+      <button type="submit" disabled={pending}>{pending ? "Saving..." : "Save spend"}</button>
     </form>
   );
 }

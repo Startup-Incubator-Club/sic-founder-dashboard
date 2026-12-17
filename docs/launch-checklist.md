@@ -6,7 +6,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 - [ ] Create the Supabase project (Free until Jan 25). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
-- [ ] `npx supabase db push` (applies migrations 0001 to 0010).
+- [ ] `npx supabase db push` (applies migrations 0001 to 0012).
 - [ ] Disable public signups on the hosted project: `npx supabase config push`, or dashboard, Authentication, turn off "Allow new users to sign up". Confirm it: an anon `signUp` call against the hosted project must fail.
 - [ ] Create the Vercel project from the GitHub repo (Hobby plan).
 - [ ] Set every env var from `.env.example` in Vercel (never in git):
@@ -59,7 +59,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/auth/confirm` | Verifies emailed links (invite and sign-in; links expire in 1 hour) |
 | `/consent` | Founder consent screen |
 | `/` | Founder home: advisor cards, decisions |
-| `/log/*` | Founder logging: interviews, experiments, metrics |
+| `/log/*` | Founder logging: interviews, experiments, metrics, spend |
 | `/gate` | Founder gate submission (max duration 300 s) |
 | `/prep` | Sprint prep |
 | `/staff`, `/staff/invite` | Staff home and invites |
@@ -68,3 +68,41 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/staff/compare` | Human result next to the sealed shadow verdict |
 | `/api/health` | Health check |
 | `/api/cron/daily` | Daily advisors for every team, and retry of missing shadow verdicts. Needs `Authorization: Bearer $CRON_SECRET` |
+
+## E. Bootstrap (once, Supabase SQL editor)
+
+Nobody can invite anyone until a staff account exists, and nobody can vote until three committee seats exist. Run these once on the hosted project, in order. Emails are stored lowercase, and a unique index on `lower(profiles.email)` rejects duplicates.
+
+1. Create the first staff user: Supabase dashboard, Authentication, Add user (tick "auto confirm"). Copy the new user's id, then run:
+
+```sql
+insert into profiles (id, role, name, email)
+values ('<auth user id>', 'staff', '<name>', '<lowercase email>');
+```
+
+2. Sign in as that staff user and invite the Keshif partner, the reviewers and the founders through `/staff/invite`.
+3. Seat the committee: the Keshif partner, the SIC lead and the rotating member (the database allows at most 3 seats):
+
+```sql
+insert into committee_members (user_id) values
+  ('<keshif partner profile id>'),
+  ('<SIC lead profile id>'),
+  ('<rotating member profile id>');
+```
+
+4. Record each declared conflict (a reviewer who must not see or vote on a team):
+
+```sql
+insert into conflicts (reviewer_id, team_id) values ('<reviewer profile id>', '<team id>');
+```
+
+5. Check the committee. This must return `seats = 3`, `keshif_seats = 1` and `ok = true`. If it does not, money gates can only end in "sprint again" or never finish:
+
+```sql
+select count(*) as seats,
+       count(*) filter (where p.role = 'keshif') as keshif_seats,
+       (count(*) = 3 and count(*) filter (where p.role = 'keshif') = 1) as ok
+from committee_members m
+join profiles p on p.id = m.user_id;
+```
+

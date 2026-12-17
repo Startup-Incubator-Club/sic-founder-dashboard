@@ -2,7 +2,7 @@
 import type { Ctx } from "@/lib/data/ctx";
 import { parseCsv } from "@/lib/ingest/csv";
 import { ImportError, importPoints, type PointInput } from "@/lib/ingest/manual";
-import { CompletionInput, ExperimentInput, InterviewInput } from "./schemas";
+import { CompletionInput, ExperimentInput, InterviewInput, SpendInput } from "./schemas";
 
 export type ImportResult =
   | { ok: true; inserted: number }
@@ -41,6 +41,21 @@ export async function addExperiment(
     .select("id")
     .single();
   if (error || !data) throw new Error(`Could not save experiment: ${error?.message}`);
+  return { id: data.id as string };
+}
+
+export async function addSpend(
+  ctx: Ctx,
+  teamId: string,
+  input: SpendInput,
+): Promise<{ id: string }> {
+  const v = parse(SpendInput, input);
+  const { data, error } = await ctx.db
+    .from("spend_entries")
+    .insert({ team_id: teamId, ...v })
+    .select("id")
+    .single();
+  if (error || !data) throw new Error(`Could not save spend: ${error?.message}`);
   return { id: data.id as string };
 }
 

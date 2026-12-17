@@ -16,7 +16,13 @@ const TIERS = [2, 3, 4, 5] as const;
 /** After the response is sent, let the shadow agent score the frozen evidence. Failures never reach the founder. */
 function shadowAfter(submissionId: string) {
   try {
-    after(() => runShadow(submissionId, llmFromEnv()).catch((e) => console.error(`shadow run failed for submission ${submissionId}`, e)));
+    after(async () => {
+      try {
+        await runShadow(submissionId, llmFromEnv());
+      } catch (e) {
+        console.error(`shadow run failed for submission ${submissionId}`, e);
+      }
+    });
   } catch {
     // Scheduling is best effort: a saved submission must never be reported as failed.
   }

@@ -12,6 +12,7 @@ import {
   addExperiment,
   addInterview,
   addMetricPoint,
+  addSpend,
   completeExperiment,
   uploadMetricsCsv,
 } from "./actions";
@@ -42,7 +43,14 @@ function fail(e: unknown): FormState {
 /** After the response is sent, let the advisors look at the new data. Failures never reach the founder. */
 function adviseAfter(teamId: string) {
   try {
-    after(() => runAdvisors(teamId, "new_data", llmFromEnv()).catch(() => {}));
+    after(async () => {
+      // llmFromEnv() throws on a misconfigured deployment; that must only reach the log.
+      try {
+        await runAdvisors(teamId, "new_data", llmFromEnv());
+      } catch (e) {
+        console.error(`advisor run failed for team ${teamId}:`, e instanceof Error ? e.message : e);
+      }
+    });
   } catch {
     // Scheduling is best effort: a saved row must never be reported as failed.
   }
@@ -103,6 +111,23 @@ export async function submitResult(_prev: FormState, form: FormData): Promise<Fo
   adviseAfter(teamId);
   revalidatePath("/log/experiments");
   return { ok: true, message: "Result recorded. Thanks, that is what this is for." };
+}
+
+export async function submitSpend(_prev: FormState, form: FormData): Promise<FormState> {
+  const { ctx, teamId } = await requireFounder();
+  if (!teamId) return NO_TEAM;
+  try {
+    await addSpend(ctx, teamId, {
+      amount: text(form, "amount"),
+      what: text(form, "what"),
+      outcome_bought: text(form, "outcome_bought"),
+    });
+  } catch (e) {
+    return fail(e);
+  }
+  adviseAfter(teamId);
+  revalidatePath("/log/spend");
+  return { ok: true, message: "Spend saved." };
 }
 
 export async function submitMetric(_prev: FormState, form: FormData): Promise<FormState> {
