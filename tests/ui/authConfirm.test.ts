@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/supabase/server", () => ({
   serverClient: async () =>
@@ -9,24 +9,82 @@ vi.mock("@/lib/supabase/server", () => ({
     }),
 }));
 
-import { GET } from "@/app/auth/confirm/route";
+import { GET, POST } from "@/app/auth/confirm/route";
+import { adminClient, createTestUser, resetDb } from "../db/helpers";
+
+const BASE = "http://localhost:3000";
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe("/auth/confirm", () => {
-  it("redirects a bad token to an absolute /login?error=link with SITE_URL blank", async () => {
-    vi.stubEnv("SITE_URL", "");
-    const res = await GET(
-      new NextRequest("http://localhost:3000/auth/confirm?token_hash=bad&type=magiclink"),
-    );
-    expect(res.headers.get("location")).toBe("http://localhost:3000/login?error=link");
+const postReq = (fields: Record<string, string>) =>
+  new NextRequest(`${BASE}/auth/confirm`, {
+    method: "POST",
+    body: new URLSearchParams(fields),
+    headers: { "content-type": "application/x-www-form-urlencoded" },
   });
 
-  it("rejects other link types without calling Supabase", async () => {
+async function freshToken(): Promise<string> {
+  const user = await createTestUser("founder");
+  const { data, error } = await adminClient().auth.admin.generateLink({ type: "magiclink", email: user.email });
+  if (error || !data.properties?.hashed_token) throw new Error("generateLink failed");
+  return data.properties.hashed_token;
+}
+
+describe("/auth/confirm", () => {
+  beforeEach(async () => {
+    await resetDb();
+  });
+
+  it("GET renders a Continue page with SITE_URL blank and does not redirect", async () => {
     vi.stubEnv("SITE_URL", "");
+    const res = await GET(new NextRequest(`${BASE}/auth/confirm?token_hash=abc&type=magiclink`));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    const html = await res.text();
+    expect(html).toContain("Sign in to the SIC founder dashboard");
+    expect(html).toContain("Continue");
+    expect(html).toContain('method="post"');
+    expect(html).toContain('name="token_hash" value="abc"');
+    expect(html).toContain('name="type" value="magiclink"');
+  });
+
+  it("GET escapes the token in the page", async () => {
     const res = await GET(
-      new NextRequest("http://localhost:3000/auth/confirm?token_hash=x&type=recovery"),
+      new NextRequest(`${BASE}/auth/confirm?token_hash=${encodeURIComponent('"><script>x</script>')}&type=invite`),
     );
-    expect(res.headers.get("location")).toBe("http://localhost:3000/login?error=link");
+    const html = await res.text();
+    expect(html).not.toContain("<script>x");
+  });
+
+  it("GET does NOT consume the token: a verify after GET still succeeds", async () => {
+    const token = await freshToken();
+    await GET(new NextRequest(`${BASE}/auth/confirm?token_hash=${token}&type=magiclink`));
+    const res = await POST(postReq({ token_hash: token, type: "magiclink" }));
+    expect(res.headers.get("location")).toBe(`${BASE}/`);
+  });
+
+  it("POST with a valid token signs in and redirects to /", async () => {
+    vi.stubEnv("SITE_URL", "");
+    const token = await freshToken();
+    const res = await POST(postReq({ token_hash: token, type: "magiclink" }));
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(`${BASE}/`);
+  });
+
+  it("POST with a used or bad token redirects to /login?error=link", async () => {
+    const res = await POST(postReq({ token_hash: "bad", type: "magiclink" }));
+    expect(res.headers.get("location")).toBe(`${BASE}/login?error=link`);
+  });
+
+  it("rejects other link types on GET and POST without calling Supabase", async () => {
+    const get = await GET(new NextRequest(`${BASE}/auth/confirm?token_hash=x&type=recovery`));
+    expect(get.headers.get("location")).toBe(`${BASE}/login?error=link`);
+    const post = await POST(postReq({ token_hash: "x", type: "recovery" }));
+    expect(post.headers.get("location")).toBe(`${BASE}/login?error=link`);
+  });
+
+  it("GET without a token redirects to the login error", async () => {
+    const res = await GET(new NextRequest(`${BASE}/auth/confirm`));
+    expect(res.headers.get("location")).toBe(`${BASE}/login?error=link`);
   });
 });

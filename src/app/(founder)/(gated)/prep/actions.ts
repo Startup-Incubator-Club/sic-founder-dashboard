@@ -35,6 +35,7 @@ export async function draftPrepAction(): Promise<PrepState> {
     if (e instanceof LlmError) {
       return { message: "The draft did not work this time. Try again in a minute, or write your notes by hand." };
     }
+    console.error("sprint prep draft failed:", e instanceof Error ? e.message : e);
     return { message: "Something went wrong drafting your notes. Try again." };
   }
 }

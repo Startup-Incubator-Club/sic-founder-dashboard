@@ -15,6 +15,8 @@ export class LlmError extends Error {
 }
 
 export interface LlmClient {
+  /** True only for the canned demo client. Stored as model 'demo' so fake verdicts are never mistaken for real ones. */
+  readonly demo?: boolean;
   complete<T>(args: {
     model: string;
     system: string;
@@ -85,7 +87,7 @@ const advisorProducer: Producer = (user) => {
     return {
       cards: [
         {
-          claim: "Not enough data to give advice yet.",
+          claim: "(demo) Not enough data to give advice yet.",
           reasoning: "There are no interviews, experiments, metrics or decisions logged for this team.",
           confidence: "low",
           cites: [],
@@ -95,7 +97,7 @@ const advisorProducer: Producer = (user) => {
   }
   const cards: CardBody[] = [
     {
-      claim: "Your logged evidence points at one assumption worth testing next.",
+      claim: "(demo) Your logged evidence points at one assumption worth testing next.",
       reasoning: "These rows are the most recent evidence you logged. Check whether they agree with each other.",
       confidence: "medium",
       cites: cites.slice(0, 2),
@@ -103,7 +105,7 @@ const advisorProducer: Producer = (user) => {
   ];
   if (cites.length > 2) {
     cards.push({
-      claim: "Some of your recent entries may not be comparable.",
+      claim: "(demo) Some of your recent entries may not be comparable.",
       reasoning: "These entries differ in how they were recorded. Consider logging them the same way.",
       confidence: "low",
       cites: cites.slice(2, 4),
@@ -128,11 +130,11 @@ const sprintPrepProducer: Producer = (user) => {
     cites.push({ table: m[1] as SprintPrep["cites"][number]["table"], id: m[2] });
   }
   if (cites.length === 0) {
-    const none = "Not enough data yet: log an interview or an experiment first.";
+    const none = "(demo) Not enough data yet: log an interview or an experiment first.";
     return { thought: none, ran: none, learned: none, decided: none, cites: [] };
   }
   return {
-    thought: "I thought the problem I heard about is real and comes up often. (Canned demo draft.)",
+    thought: "(demo) I thought the problem I heard about is real and comes up often. (Canned demo draft.)",
     ran: "I ran the experiments I logged to test it. (Canned demo draft.)",
     learned: "What I learned is in the results I wrote down. Check them against my success bars. (Canned demo draft.)",
     decided: "My next step follows from those results; I will write it down as a decision. (Canned demo draft.)",
@@ -148,6 +150,7 @@ const PRODUCERS: Producer[] = [advisorProducer, shadowProducer, sprintPrepProduc
 /** Canned client for local dev and tests: no network, no key, no cost. */
 export function demoLlm(): LlmClient {
   return {
+    demo: true,
     async complete<T>(args: { user: string; schema: z.ZodType<T> }): Promise<T> {
       for (const produce of PRODUCERS) {
         const parsed = args.schema.safeParse(produce(args.user));
@@ -158,7 +161,14 @@ export function demoLlm(): LlmClient {
   };
 }
 
-/** The real client only when LLM_MODE=real; anything else is the demo client (no accidental spend). */
+/**
+ * The real client only when LLM_MODE=real; locally anything else is the demo client (no accidental spend).
+ * On a Vercel deployment the demo client is never allowed: fake advice would reach founders and a fake
+ * shadow verdict would be stored for good. Callers run in after(), the cron or the prep action, which
+ * all catch and log, so this fails loudly there instead of silently serving demo output.
+ */
 export function llmFromEnv(): LlmClient {
-  return process.env.LLM_MODE === "real" ? anthropicClient() : demoLlm();
+  if (process.env.LLM_MODE === "real") return anthropicClient();
+  if (process.env.VERCEL) throw new Error("LLM is not configured: set LLM_MODE=real on deployed sites");
+  return demoLlm();
 }

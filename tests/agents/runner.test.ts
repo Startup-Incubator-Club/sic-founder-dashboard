@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { seedCohort } from "../../scripts/seed";
 import { adminClient } from "../db/helpers";
 import { ADVISOR_TIMEOUT_MS, DAILY_RUN_CAP_PER_TEAM } from "@/lib/agents/limits";
@@ -79,7 +79,7 @@ describe("llmFromEnv", () => {
           schema: advisorOutputSchema,
           timeoutMs: 1000,
         });
-        expect(out.cards[0].claim).toMatch(/^Not enough data/i);
+        expect(out.cards[0].claim).toMatch(/^\(demo\) Not enough data/i);
       }
       process.env.LLM_MODE = "real";
       expect(llmFromEnv().complete).not.toBe(demoLlm().complete);
@@ -88,6 +88,39 @@ describe("llmFromEnv", () => {
       for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
       Object.assign(process.env, saved);
     }
+  });
+});
+
+describe("llmFromEnv on a deployed site", () => {
+  it("throws when VERCEL is set and LLM_MODE is not real", () => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("LLM_MODE", "");
+    expect(() => llmFromEnv()).toThrow("LLM is not configured: set LLM_MODE=real on deployed sites");
+    vi.stubEnv("LLM_MODE", "fake");
+    expect(() => llmFromEnv()).toThrow(/LLM_MODE=real/);
+    vi.unstubAllEnvs();
+  });
+
+  it("returns the real client on Vercel with LLM_MODE=real, and the demo client locally", () => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("LLM_MODE", "real");
+    expect(llmFromEnv().demo).toBeUndefined();
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("LLM_MODE", "");
+    expect(llmFromEnv().demo).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  it("demo advisor cards are labelled (demo) and still pass the cite check", async () => {
+    const data = await loadTeamData(adminClient(), teams.strong);
+    const out = await demoLlm().complete({
+      model: MODELS.advisor,
+      system: "s",
+      user: buildAdvisorUserPrompt(data),
+      schema: advisorOutputSchema,
+      timeoutMs: 1000,
+    });
+    for (const c of out.cards) expect(c.claim.startsWith("(demo) ")).toBe(true);
   });
 });
 

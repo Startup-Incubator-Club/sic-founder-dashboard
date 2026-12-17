@@ -25,6 +25,7 @@ import StaffHome from "@/app/staff/page";
 import { ReviewView } from "@/components/staff/ReviewView";
 import { STANDING_QUESTIONS, SPEND_QUESTION } from "@/lib/gates/questions";
 import { cohortRows } from "@/lib/staff/cohort";
+import { reviewAdvisorCards } from "@/lib/staff/reviewCards";
 import { getCtx } from "@/lib/supabase/server";
 
 const admin = adminClient();
@@ -169,6 +170,64 @@ describe("review room", () => {
     expect(html).toContain(SPEND_QUESTION);
     expect(SPEND_QUESTION).toBe("How has the founder spent their money so far, and what did it buy?");
     expect(html).toContain("$129.00");
+  });
+
+  describe("agent advice is sealed until a decision exists", () => {
+    const frozen = (): TeamData => ({
+      team: { id: "t", name: "Alpha", tier: 1, llc_formed: true, showcase_notes: null },
+      interviews: [],
+      experiments: [],
+      metrics: [],
+      decisions: [
+        { id: "d1", team_id: "t", experiment_id: null, outcome: "persist", reason: null, advice_followed: "ignored", created_at: "2027-01-01T00:00:00Z" },
+      ],
+      spend: [],
+    });
+    const render = (decision: { result: "pass" | "sprint_again"; decidedAt: string } | null) =>
+      renderToStaticMarkup(
+        <ReviewView
+          teamName="Alpha"
+          tier={2}
+          submittedAt="2027-02-01T00:00:00Z"
+          data={frozen()}
+          rubric={[]}
+          advisorCards={[{ id: "c1", agent: "data_quality", claim: "SECRET-CLAIM-77", reasoning: "r", confidence: "low", cites: [] }]}
+          decision={decision}
+          voteSlot={null}
+          recomputeSlot={null}
+        />,
+      );
+
+    it("the loader gives no cards before a decision and the cards after", async () => {
+      const ctx = await ctxFor(seed.users.staffUser);
+      const sub = (await admin.from("gate_submissions").select("created_at").eq("id", submissionId).single()).data!;
+      const ins = await admin.from("advisor_cards").insert({
+        team_id: seed.teams.strong,
+        batch_id: "00000000-0000-0000-0000-0000000000bb",
+        agent: "data_quality",
+        claim: "SEALED-CARD-CLAIM",
+        reasoning: "r",
+        confidence: "low",
+        created_at: new Date(new Date(sub.created_at).getTime() - 60_000).toISOString(),
+      });
+      expect(ins.error).toBeNull();
+      const snap = (await admin.from("gate_submissions").select("snapshot").eq("id", submissionId).single()).data!
+        .snapshot as TeamData;
+      const before = await reviewAdvisorCards(ctx, seed.teams.strong, sub.created_at, snap, false);
+      expect(before).toEqual([]);
+      const after = await reviewAdvisorCards(ctx, seed.teams.strong, sub.created_at, snap, true);
+      expect(after.map((c) => c.claim)).toContain("SEALED-CARD-CLAIM");
+    });
+
+    it("the view hides cards and says why before a decision, and shows them after", () => {
+      const before = render(null);
+      expect(before).not.toContain("SECRET-CLAIM-77");
+      expect(before).toContain("Agent advice is hidden until the committee decides.");
+      expect(before).toContain("did not follow the advice");
+      const after = render({ result: "pass", decidedAt: "2027-02-02T00:00:00Z" });
+      expect(after).toContain("SECRET-CLAIM-77");
+      expect(after).not.toContain("Agent advice is hidden");
+    });
   });
 
   it("review room vote requires reasons", async () => {

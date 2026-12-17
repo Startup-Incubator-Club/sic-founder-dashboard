@@ -50,7 +50,13 @@ export async function submitDecision(_prev: FormState, form: FormData): Promise<
     }
     return { ok: false, message: "That did not save. Please try again." };
   }
-  after(() => runAdvisors(teamId, "new_data", llmFromEnv()).catch(() => {}));
+  after(async () => {
+    try {
+      await runAdvisors(teamId, "new_data", llmFromEnv());
+    } catch (e) {
+      console.error(`advisor run failed for team ${teamId}:`, e instanceof Error ? e.message : e);
+    }
+  });
   revalidatePath("/");
   return {
     ok: true,

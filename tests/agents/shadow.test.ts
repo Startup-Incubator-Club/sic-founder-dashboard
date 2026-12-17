@@ -122,6 +122,16 @@ describe("runShadow", () => {
   });
 });
 
+describe("demo shadow verdicts", () => {
+  it("a verdict from the demo client is stored with model 'demo'", async () => {
+    const id = await submissionFor(teams.strong, 2);
+    await runShadow(id, demoLlm());
+    const rows = await verdicts(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].model).toBe("demo");
+  });
+});
+
 describe("demoLlm shadow producer", () => {
   it("answers a shadow prompt and the two schemas never cross-match", async () => {
     const yes = await demoLlm().complete({ model: "m", system: "s", user: "Checklist complete: yes", schema: shadowOutputSchema, timeoutMs: 1 });

@@ -49,6 +49,15 @@ describe("cron route", () => {
     expect(advisors).not.toHaveBeenCalled();
   });
 
+  it("cron route answers 500 (not a crash) when deployed without LLM_MODE=real", async () => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("LLM_MODE", "");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await call(`Bearer ${SECRET}`);
+    expect(res.status).toBe(500);
+    expect(advisors).not.toHaveBeenCalled();
+  });
+
   it("cron route runs once per team with the secret", async () => {
     const res = await call(`Bearer ${SECRET}`);
     expect(res.status).toBe(200);

@@ -94,7 +94,7 @@ export async function runShadow(submissionId: string, llm: LlmClient): Promise<v
     submission_id: submissionId,
     verdict: out.verdict,
     reasons: out.reasons,
-    model: MODELS.shadow,
+    model: llm.demo ? "demo" : MODELS.shadow,
   });
   if (ins.error && ins.error.code !== UNIQUE_VIOLATION) {
     throw new Error(`Could not save shadow verdict: ${ins.error.message}`);

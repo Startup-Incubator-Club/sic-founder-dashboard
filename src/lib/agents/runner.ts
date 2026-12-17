@@ -16,7 +16,7 @@ export type Advisor = {
 export type RunTrigger = "new_data" | "daily";
 
 const DAY_MS = 86_400_000;
-const DATA_GAP = /^not enough data/i;
+const DATA_GAP = /^(\(demo\) )?not enough data/i;
 const TABLES = ["interviews", "experiments", "metric_points", "decisions"] as const;
 
 /** Every cite must exist with this team's id. Zero cites is valid only for a low-confidence data-gap card. */
@@ -126,7 +126,7 @@ export async function runAdvisors(
         batch_id: batchId,
         agent: advisor.name,
         trigger,
-        model: MODELS.advisor,
+        model: llm.demo ? "demo" : MODELS.advisor,
         status: out.error ? "error" : "ok",
         error: out.error,
         cards_created: out.created,

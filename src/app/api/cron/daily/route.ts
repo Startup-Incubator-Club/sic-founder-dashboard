@@ -41,7 +41,13 @@ export async function GET(req: Request): Promise<Response> {
     console.error("cron: could not list teams:", error.message);
     return Response.json({ error: "Could not list teams" }, { status: 500 });
   }
-  const llm = llmFromEnv();
+  let llm;
+  try {
+    llm = llmFromEnv();
+  } catch (e) {
+    console.error("cron:", message(e));
+    return Response.json({ error: "LLM is not configured" }, { status: 500 });
+  }
   const advisorRuns = await Promise.allSettled((teams ?? []).map((t) => runAdvisors(t.id as string, "daily", llm)));
   let failed = 0;
   for (const r of advisorRuns) {
