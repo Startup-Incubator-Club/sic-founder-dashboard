@@ -59,7 +59,7 @@ export function buildPrompt(data: TeamData, now: Date = new Date()): Prompt {
     if (n === null) {
       if (e.status === "done") lines.push(`Experiment [experiments:${e.id}] is done but states no sample size.`);
     } else {
-      lines.push(`Experiment [experiments:${e.id}]: n = ${n}${n < THIN_N ? " (thin: fewer than " + THIN_N + ")" : ""}.`);
+      lines.push(`Experiment [experiments:${e.id}]: founder-stated n = ${n}${n < THIN_N ? " (thin: fewer than " + THIN_N + ")" : ""}.`);
     }
   }
   const periods = new Set(data.metrics.map((m) => m.period_start)).size;

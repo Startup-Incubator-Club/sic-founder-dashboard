@@ -32,7 +32,10 @@ export default async function HomePage() {
     cites: ((c.cites ?? []) as { table: string; id: string }[]).map((x) => citeLabel(x, data)),
   }));
   // Benchmarks are optional: a failure here must not take the home page down.
-  const benchmarks = await benchmarksFor(teamId).catch(() => undefined);
+  const benchmarks = await benchmarksFor(teamId).catch((e) => {
+    console.error("benchmarks failed:", e instanceof Error ? e.message : e);
+    return undefined;
+  });
   return (
     <HomeView
       benchmarks={benchmarks}

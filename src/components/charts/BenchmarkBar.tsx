@@ -7,7 +7,11 @@ const LABELS: Record<BenchmarkKey, string> = {
   spendPerExperiment: "Spend per experiment",
 };
 
-const fmt = (key: BenchmarkKey, v: number) => (key === "spendPerExperiment" ? `$${v}` : String(v));
+const fmt = (key: BenchmarkKey, v: number) => {
+  if (key === "spendPerExperiment") return `$${v.toFixed(2)}`;
+  if (key === "funnelConversion") return `${Math.round(v * 100)}%`;
+  return String(v);
+};
 
 /** Your number beside the cohort median of the other teams. No names, no ranking. */
 export function BenchmarkBar({ benchmarks }: { benchmarks: Benchmarks }) {

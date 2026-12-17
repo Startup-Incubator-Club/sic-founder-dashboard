@@ -3,7 +3,7 @@ import { loadTeamData } from "@/lib/data/teamData";
 import type { TeamData } from "@/lib/data/types";
 import { adminClient } from "@/lib/supabase/admin";
 import { ADVISORS } from "./advisors";
-import { DAILY_RUN_CAP_PER_TEAM } from "./limits";
+import { DAILY_RUN_CAP_PER_TEAM, NEW_DATA_DEBOUNCE_MS } from "./limits";
 import { LlmError, type LlmClient } from "./llm";
 import { MODELS } from "./models";
 import type { AdvisorName, Card } from "./schemas";
@@ -55,6 +55,19 @@ export async function canRun(teamId: string, now: Date): Promise<boolean> {
   return new Set((data ?? []).map((r) => r.batch_id as string)).size < DAILY_RUN_CAP_PER_TEAM;
 }
 
+/** True when a batch for this team started within the debounce window before `now`. */
+export async function recentlyRan(teamId: string, now: Date): Promise<boolean> {
+  const since = new Date(now.getTime() - NEW_DATA_DEBOUNCE_MS).toISOString();
+  const { data, error } = await adminClient()
+    .from("agent_runs")
+    .select("batch_id")
+    .eq("team_id", teamId)
+    .gte("started_at", since)
+    .limit(1);
+  if (error) throw new Error(`Could not read agent runs: ${error.message}`);
+  return (data ?? []).length > 0;
+}
+
 type Outcome = { created: number; discarded: number; error: string | null };
 
 async function runOne(
@@ -104,9 +117,14 @@ export async function runAdvisors(
   trigger: RunTrigger,
   llm: LlmClient,
   advisors: Advisor[] = ADVISORS,
-): Promise<{ created: number; discarded: number; skipped: "cap" | null }> {
+): Promise<{ created: number; discarded: number; skipped: "cap" | "debounce" | null }> {
   if (advisors.length === 0) return { created: 0, discarded: 0, skipped: null };
-  if (!(await canRun(teamId, new Date()))) return { created: 0, discarded: 0, skipped: "cap" };
+  // The daily sweep is bounded by its schedule (once a day), so it is exempt from the cap and the debounce.
+  if (trigger === "new_data") {
+    const now = new Date();
+    if (!(await canRun(teamId, now))) return { created: 0, discarded: 0, skipped: "cap" };
+    if (await recentlyRan(teamId, now)) return { created: 0, discarded: 0, skipped: "debounce" };
+  }
 
   const data = await loadTeamData(adminClient(), teamId);
   const batchId = randomUUID();

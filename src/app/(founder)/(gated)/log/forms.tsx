@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { pacificToday } from "@/lib/dates";
 import type { FormState } from "./form-state";
 import { submitCsv, submitExperiment, submitInterview, submitMetric, submitResult, submitSpend } from "./form-actions";
 
@@ -28,7 +29,7 @@ function FieldError({ state, name }: { state: FormState; name: string }) {
   return m ? <span className="error">{m}</span> : null;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => pacificToday();
 
 export function InterviewForm() {
   const [state, action, pending] = useActionState<FormState, FormData>(submitInterview, {});

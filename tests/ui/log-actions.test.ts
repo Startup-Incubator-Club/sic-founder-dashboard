@@ -18,7 +18,7 @@ let founderId: string;
 let otherFounderId: string;
 
 const interview = (over = {}) => ({
-  held_on: "2027-02-01",
+  held_on: "2026-02-01",
   person: "Dana, nurse manager",
   notes: "She double-enters every shift by hand.",
   ...over,
@@ -102,7 +102,7 @@ describe("log actions", () => {
   it("uploadMetricsCsv returns row errors and inserts nothing for a bad file", async () => {
     const ctx = await ctxFor(founderId);
     const csv =
-      "metric,stage,value,period_start\nsignups,acquisition,5,2027-02-01\nsignups,nonsense,abc,2027-02-08\n";
+      "metric,stage,value,period_start\nsignups,acquisition,5,2026-02-01\nsignups,nonsense,abc,2026-02-08\n";
     const r = await uploadMetricsCsv(ctx, teamId, csv, mapping);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.errors.map((e) => e.row)).toEqual([2]);
@@ -112,7 +112,7 @@ describe("log actions", () => {
 
   it("uploadMetricsCsv inserts a good file", async () => {
     const ctx = await ctxFor(founderId);
-    const csv = "metric,stage,value,period_start\nsignups,acquisition,5,2027-02-01\n";
+    const csv = "metric,stage,value,period_start\nsignups,acquisition,5,2026-02-01\n";
     expect(await uploadMetricsCsv(ctx, teamId, csv, mapping)).toEqual({ ok: true, inserted: 1 });
   });
 
@@ -122,7 +122,7 @@ describe("log actions", () => {
       metric: "signups",
       stage: "acquisition",
       value: 12,
-      periodStart: "2027-02-01",
+      periodStart: "2026-02-01",
     });
     expect(r).toEqual({ ok: true, inserted: 1 });
     const { data } = await admin.from("metric_points").select("source, value").eq("team_id", teamId);

@@ -25,7 +25,7 @@ export async function askAdvisor(name: AdvisorName, prompt: Prompt, llm: LlmClie
  */
 export function computedFacts(lines: string[]): string {
   const body = lines.length > 0 ? lines.map((l) => `- ${l}`).join("\n") : "- (none)";
-  return `<computed_facts>\nComputed by the program, not by you. State these exactly as given; do not recount or recompute them.\n${body}\n</computed_facts>`;
+  return `<computed_facts>\nComputed by the program, not by you. State these exactly as given; do not recount or recompute them. Lines marked \"founder-stated\" only repeat what the founder typed: they are unverified, so never present them as a measured or computed fact.\n${body}\n</computed_facts>`;
 }
 
 export function userPrompt(data: TeamData, factLines: string[]): string {

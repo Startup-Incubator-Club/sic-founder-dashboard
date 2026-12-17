@@ -89,6 +89,22 @@ describe("row-level security", () => {
     expect(all.data!.map((r) => r.id)).toEqual([interviewA]);
   });
 
+  it("a founder cannot move their own row to another team by updating team_id", async () => {
+    const founder = await createTestUser("founder", { teamId: teamA });
+    const client = await asUser(founder.id);
+
+    const { data, error } = await client
+      .from("interviews")
+      .update({ team_id: teamB })
+      .eq("id", interviewA)
+      .select();
+    // WITH CHECK (is_team_member(team_id)) rejects the new team.
+    expect(error?.code).toBe("42501");
+    expect(data).toBeNull();
+    const row = await adminClient().from("interviews").select("team_id").eq("id", interviewA).single();
+    expect(row.data!.team_id).toBe(teamA);
+  });
+
   it("founder A cannot insert a row for team B", async () => {
     const founder = await createTestUser("founder", { teamId: teamA });
     const client = await asUser(founder.id);
@@ -172,8 +188,9 @@ describe("row-level security", () => {
     const client = await asUser(founder.id);
 
     const { data, error } = await client.from("teams").update({ tier: 3 }).eq("id", teamA).select();
-    // Column privileges reject the statement outright; 0 rows would also be acceptable.
-    expect(error?.code === PERMISSION_DENIED || (data ?? []).length === 0).toBe(true);
+    // The column grant (llc_formed, showcase_notes only) rejects the statement outright.
+    expect(error?.code).toBe(PERMISSION_DENIED);
+    expect(data).toBeNull();
     expect((await adminTeam(teamA)).tier).toBe(1);
   });
 
@@ -214,7 +231,9 @@ describe("row-level security", () => {
       .update({ role: "staff" })
       .eq("id", founder.id)
       .select();
-    expect(error?.code === PERMISSION_DENIED || (data ?? []).length === 0).toBe(true);
+    // Clients have no UPDATE privilege on profiles at all.
+    expect(error?.code).toBe(PERMISSION_DENIED);
+    expect(data).toBeNull();
 
     const profile = await adminClient().from("profiles").select("role").eq("id", founder.id).single();
     expect(profile.error).toBeNull();

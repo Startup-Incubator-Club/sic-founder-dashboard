@@ -16,9 +16,19 @@ export type SeedResult = {
 };
 
 /** Throws unless the target is local, or --allow-remote was passed. */
-export function assertLocalTarget(url: string | undefined, argv: string[]): void {
+export function assertLocalTarget(
+  url: string | undefined,
+  argv: string[],
+  env: Record<string, string | undefined> = process.env,
+): void {
   if (!url) throw new Error("seed: SUPABASE_URL is not set");
-  if (argv.includes("--allow-remote")) return;
+  if (argv.includes("--allow-remote")) {
+    // The default password lives in the public repo: never put it on a hosted project.
+    if (!env.SEED_PASSWORD) {
+      throw new Error("seed: --allow-remote needs SEED_PASSWORD set; the built-in test password is never used remotely.");
+    }
+    return;
+  }
   let host: string;
   try {
     host = new URL(url).hostname;

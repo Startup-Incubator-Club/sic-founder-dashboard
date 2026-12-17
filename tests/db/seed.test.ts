@@ -143,7 +143,9 @@ describe("seed", () => {
 
   it("seed refuses a non-local SUPABASE_URL without --allow-remote", () => {
     expect(() => assertLocalTarget("https://abc.supabase.co", [])).toThrow(/allow-remote/);
-    expect(() => assertLocalTarget("https://abc.supabase.co", ["--allow-remote"])).not.toThrow();
+    expect(() => assertLocalTarget("https://abc.supabase.co", ["--allow-remote"], {})).toThrow(/SEED_PASSWORD/);
+    expect(() => assertLocalTarget("https://abc.supabase.co", ["--allow-remote"], { SEED_PASSWORD: "" })).toThrow(/SEED_PASSWORD/);
+    expect(() => assertLocalTarget("https://abc.supabase.co", ["--allow-remote"], { SEED_PASSWORD: "x-long-secret" })).not.toThrow();
     expect(() => assertLocalTarget("http://127.0.0.1:54321", [])).not.toThrow();
     expect(() => assertLocalTarget("http://localhost:54321", [])).not.toThrow();
     expect(() => assertLocalTarget(undefined, [])).toThrow();

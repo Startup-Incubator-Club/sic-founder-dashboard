@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
+import { MODELS } from "./models";
 import { CITE_TABLES, type CardBody, type SprintPrep } from "./schemas";
 
 export type LlmErrorKind = "timeout" | "api" | "refusal" | "parse" | "unknown";
@@ -23,7 +24,33 @@ export interface LlmClient {
     user: string;
     schema: z.ZodType<T>;
     timeoutMs: number;
+    /** Judgment calls (the shadow review) ask for more thought; omit for the model's default. */
+    effort?: "high";
   }): Promise<T>;
+}
+
+/** The Messages request for one call. Haiku has no server-side fallback, so drafting sends none. */
+export function buildRequest<T>(args: {
+  model: string;
+  system: string;
+  user: string;
+  schema: z.ZodType<T>;
+  effort?: "high";
+}) {
+  const withFallback = args.model !== MODELS.drafting;
+  return {
+    model: args.model,
+    max_tokens: 16000,
+    system: args.system,
+    messages: [{ role: "user" as const, content: args.user }],
+    output_config: {
+      format: betaZodOutputFormat(args.schema),
+      ...(args.effort ? { effort: args.effort } : {}),
+    },
+    ...(withFallback
+      ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }
+      : {}),
+  };
 }
 
 /** Real client. The SDK client is built inside `complete`, so a missing key is an LlmError at call time. */
@@ -35,25 +62,19 @@ export function anthropicClient(): LlmClient {
       user,
       schema,
       timeoutMs,
+      effort,
     }: {
       model: string;
       system: string;
       user: string;
       schema: z.ZodType<T>;
       timeoutMs: number;
+      effort?: "high";
     }): Promise<T> {
       try {
         const client = new Anthropic();
         const res = await client.beta.messages.parse(
-          {
-            model,
-            max_tokens: 16000,
-            system,
-            messages: [{ role: "user", content: user }],
-            output_config: { format: betaZodOutputFormat(schema) },
-            betas: ["server-side-fallback-2026-07-01"],
-            fallbacks: "default",
-          },
+          buildRequest({ model, system, user, schema, effort }),
           { timeout: timeoutMs, maxRetries: 0 },
         );
         if (res.stop_reason === "refusal") throw new LlmError("refusal", "The model refused.");

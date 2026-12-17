@@ -15,7 +15,7 @@ const pt = (over: Partial<P> = {}): P => ({
   metric: "signups",
   stage: "acquisition",
   value: 1,
-  periodStart: "2027-02-01",
+  periodStart: "2026-02-01",
   ...over,
 });
 
@@ -43,7 +43,7 @@ async function ctx() {
 
 describe("importPoints", () => {
   it("importPoints inserts nothing when any row is invalid", async () => {
-    const points = [pt(), pt({ metric: "b", periodStart: "2027-02-30" }), pt({ metric: "c" })];
+    const points = [pt(), pt({ metric: "b", periodStart: "2026-02-30" }), pt({ metric: "c" })];
     const err = await importPoints(await ctx(), teamId, points, "csv").catch((e) => e);
     expect(err).toBeInstanceOf(ImportError);
     expect((err as ImportError).errors.map((e) => e.row)).toEqual([2]);
@@ -93,7 +93,7 @@ describe("provenance and timestamps", () => {
       metric: "m",
       stage: "use",
       value: 1,
-      period_start: "2027-02-01",
+      period_start: "2026-02-01",
       source: "integration:x",
     });
     expect(error).not.toBeNull();
@@ -108,7 +108,15 @@ describe("provenance and timestamps", () => {
       .select("created_at")
       .single();
     expect(error).toBeNull();
-    expect(Math.abs(Date.now() - new Date(data!.created_at).getTime())).toBeLessThan(60_000);
+    // Compare against another row stamped by the database clock, not the host clock (the Docker VM drifts).
+    const control = await adminClient()
+      .from("experiments")
+      .insert({ team_id: teamId, hypothesis: "control" })
+      .select("created_at")
+      .single();
+    expect(control.error).toBeNull();
+    const gap = Math.abs(new Date(control.data!.created_at).getTime() - new Date(data!.created_at).getTime());
+    expect(gap).toBeLessThan(60_000);
   });
 });
 

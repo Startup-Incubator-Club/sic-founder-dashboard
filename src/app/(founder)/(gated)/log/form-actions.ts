@@ -27,6 +27,8 @@ async function requireFounder() {
   return { ctx, teamId };
 }
 
+const RESULT_RECORDED_URL = "/log/experiments?recorded=1";
+
 const NO_TEAM: FormState = { ok: false, message: "Your account is not on a team yet." };
 
 function zodState(e: ZodError): FormState {
@@ -110,7 +112,8 @@ export async function submitResult(_prev: FormState, form: FormData): Promise<Fo
   }
   adviseAfter(teamId);
   revalidatePath("/log/experiments");
-  return { ok: true, message: "Result recorded. Thanks, that is what this is for." };
+  // The answered card leaves the list, so the confirmation lives above the list, not in the card.
+  redirect(RESULT_RECORDED_URL);
 }
 
 export async function submitSpend(_prev: FormState, form: FormData): Promise<FormState> {

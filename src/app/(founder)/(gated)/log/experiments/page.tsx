@@ -2,10 +2,16 @@ import { redirect } from "next/navigation";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "../../../team";
 import { ExperimentForm, ResultForm } from "../forms";
+import { ResultNotice } from "./ResultNotice";
 
 export const dynamic = "force-dynamic";
 
-export default async function ExperimentsPage() {
+export default async function ExperimentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ recorded?: string }>;
+}) {
+  const { recorded } = await searchParams;
   const ctx = await getCtx();
   if (!ctx) redirect("/login");
   const teamId = await founderTeamId(ctx);
@@ -23,6 +29,7 @@ export default async function ExperimentsPage() {
       <h1>Log an experiment</h1>
       <ExperimentForm />
       <h2>Open experiments</h2>
+      <ResultNotice show={recorded === "1"} />
       {(data ?? []).length === 0 && <p className="muted">Nothing open right now.</p>}
       {(data ?? []).map((e) => (
         <section key={e.id as string} className="card">

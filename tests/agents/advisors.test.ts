@@ -27,7 +27,8 @@ const builders = { dataQuality, experimentCoach, decisionAdvisor, gateReadiness 
 describe("advisor prompts", () => {
   it("dataQuality prompt for the thin team includes n = 4 and the instruction to state insufficient data", async () => {
     const { system, user } = dataQuality(await load("thin"));
-    expect(facts(user)).toMatch(/n = 4/);
+    expect(facts(user)).toMatch(/founder-stated n = 4/);
+    expect(facts(user)).not.toMatch(/(?<!founder-stated )n = 4/);
     expect(system).toMatch(/Not enough data/);
     expect(system).toMatch(/too few|thin|small/i);
   });

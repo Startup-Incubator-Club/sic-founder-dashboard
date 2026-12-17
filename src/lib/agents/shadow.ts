@@ -81,6 +81,7 @@ export async function runShadow(submissionId: string, llm: LlmClient): Promise<v
       user,
       schema: shadowOutputSchema,
       timeoutMs: SHADOW_TIMEOUT_MS,
+      effort: "high",
     });
   } catch (e) {
     if (e instanceof LlmError) {

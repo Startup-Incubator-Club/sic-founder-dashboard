@@ -28,6 +28,7 @@ export async function submitVote(
     if (e instanceof Error && e.message.startsWith("Your vote was saved")) {
       return { ok: true, message: e.message };
     }
+    console.error("vote failed:", e instanceof Error ? e.message : e);
     return { ok: false, message: "That did not go through. Please try again." };
   }
   return { ok: true, message: "Vote recorded." };

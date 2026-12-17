@@ -38,6 +38,15 @@ describe("sendEmail", () => {
     await expect(sendEmail({ to: "a@b.c", subject: "Hi", text: "t" })).rejects.toThrow();
   });
 
+  it("gives the Resend request a 10 second timeout signal", async () => {
+    vi.stubEnv("EMAIL_MODE", "real");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await sendEmail({ to: "a@b.c", subject: "Hi", text: "t" });
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    expect((fetchSpy.mock.calls[0][1] as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("throws on a deployed site (VERCEL set) when EMAIL_MODE is not real, and never logs the text", async () => {
     vi.stubEnv("EMAIL_MODE", "");
     vi.stubEnv("VERCEL", "1");

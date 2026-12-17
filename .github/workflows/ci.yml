@@ -29,4 +29,4 @@ jobs:
             echo "LLM_MODE=fake"
           } >> "$GITHUB_ENV"
           rm supabase.env
-      - run: npm test
+      - run: npm test -- --reporter=verbose

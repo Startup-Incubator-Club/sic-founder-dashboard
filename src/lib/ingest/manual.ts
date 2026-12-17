@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { inLogWindow, LOG_WINDOW_MESSAGE } from "@/lib/dates";
 import type { Ctx } from "@/lib/data/ctx";
 import type { MetricPoint } from "./types";
 
@@ -20,7 +21,8 @@ export const pointSchema = z.object({
   value: z.number({ message: "value must be a number" }).finite("value must be a finite number"),
   periodStart: z
     .string()
-    .refine(isRealDate, { message: "periodStart must be a real date in YYYY-MM-DD format" }),
+    .refine(isRealDate, { message: "periodStart must be a real date in YYYY-MM-DD format" })
+    .refine((d) => !isRealDate(d) || inLogWindow(d), { message: `periodStart: ${LOG_WINDOW_MESSAGE}` }),
 });
 
 /** Validate one point; returns the cleaned point or a single readable message. */

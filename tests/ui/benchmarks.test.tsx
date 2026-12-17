@@ -18,6 +18,25 @@ describe("BenchmarkBar", () => {
     expect(screen.getByText(/5 teams/)).toBeTruthy();
   });
 
+  it("formats funnelConversion as a percentage and spend with two decimals", () => {
+    render(
+      <BenchmarkBar
+        benchmarks={{
+          available: true,
+          metrics: [
+            metric({ key: "funnelConversion", yours: 0.25, median: 0.4, p25: 0.1, p75: 0.5 }),
+            metric({ key: "spendPerExperiment", yours: 12.5, median: 20, p25: null, p75: null }),
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText(/Yours: 25%/)).toBeTruthy();
+    expect(screen.getByText(/Cohort median: 40%/)).toBeTruthy();
+    expect(screen.getByText(/Middle half: 10% to 50%/)).toBeTruthy();
+    expect(screen.getByText(/Yours: \$12\.50/)).toBeTruthy();
+    expect(screen.getByText(/Cohort median: \$20\.00/)).toBeTruthy();
+  });
+
   it("shows no data yet when yours is null", () => {
     render(<BenchmarkBar benchmarks={{ available: true, metrics: [metric({ yours: null })] }} />);
     expect(screen.getByText(/no data yet/)).toBeTruthy();

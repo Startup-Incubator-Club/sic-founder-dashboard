@@ -1,3 +1,5 @@
+const RESEND_TIMEOUT_MS = 10_000;
+
 export type Email = { to: string; subject: string; text: string };
 
 /**
@@ -18,6 +20,7 @@ export async function sendEmail({ to, subject, text }: Email): Promise<void> {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ from: process.env.EMAIL_FROM, to, subject, text }),
+    signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`Email send failed: ${res.status}`);
 }

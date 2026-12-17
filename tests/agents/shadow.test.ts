@@ -64,9 +64,9 @@ describe("runShadow", () => {
     for (const q of STANDING_QUESTIONS) expect(RUBRIC[2]).toContain(q);
 
     // The prompt actually sent to the model is the built one.
-    const seen: { system?: string; user?: string; model?: string; timeoutMs?: number } = {};
+    const seen: { system?: string; user?: string; model?: string; timeoutMs?: number; effort?: string } = {};
     const spy = {
-      async complete<T>(args: { model: string; system: string; user: string; timeoutMs: number }): Promise<T> {
+      async complete<T>(args: { model: string; system: string; user: string; timeoutMs: number; effort?: string }): Promise<T> {
         Object.assign(seen, args);
         return OK as T;
       },
@@ -76,6 +76,7 @@ describe("runShadow", () => {
     expect(seen.user).toBe(user);
     expect(seen.model).toBe(MODELS.shadow);
     expect(seen.timeoutMs).toBe(SHADOW_TIMEOUT_MS);
+    expect(seen.effort).toBe("high");
   });
 
   it("runShadow prompt includes the team's spend entries", async () => {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { inLogWindow, LOG_WINDOW_MESSAGE } from "@/lib/dates";
 
 const required = (label: string) => z.string().trim().min(1, `${label} is required`);
 const optionalText = z
@@ -14,7 +15,10 @@ function isRealDate(s: string): boolean {
 }
 
 export const InterviewInput = z.object({
-  held_on: z.string().refine(isRealDate, { message: "date must be a real date (YYYY-MM-DD)" }),
+  held_on: z
+    .string()
+    .refine(isRealDate, { message: "date must be a real date (YYYY-MM-DD)" })
+    .refine((d) => !isRealDate(d) || inLogWindow(d), { message: LOG_WINDOW_MESSAGE }),
   person: required("who you talked to"),
   notes: required("notes"),
   quotes: optionalText,
