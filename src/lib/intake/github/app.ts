@@ -261,7 +261,7 @@ export async function deleteInstallation(
 ): Promise<void> {
   const id = checkId(installationId, "installation id");
   const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}`, "DELETE").toString();
-  const res = await fetch(url, {
+  const res = await githubFetch(fetch, url, {
     method: "DELETE",
     headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${jwt}` },
     redirect: "error",

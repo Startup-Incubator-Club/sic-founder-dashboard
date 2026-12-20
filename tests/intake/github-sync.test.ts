@@ -317,11 +317,20 @@ describe("disconnect (D7)", { timeout: 60_000 }, () => {
   });
 
   it("keeps replay ids, so a captured delivery id stays a duplicate after a reconnect", async () => {
-    const conn = await admin.from("intake_connections").select("id").eq("team_id", team.teamId).single();
-    const ev = await admin.from("intake_webhook_events").insert({ source: "github", event_id: "11111111-1111-4111-8111-111111111111", connection_id: conn.data!.id });
+    // GitHub records replay ids with connection_id null (one URL for the App, global delivery ids).
+    const ev = await admin.from("intake_webhook_events").insert({ source: "github", event_id: "11111111-1111-4111-8111-111111111111", connection_id: null });
     expect(ev.error).toBeNull();
     await disconnectGithub(team.ctx, { github: fake.deps() });
     expect((await admin.from("intake_webhook_events").select("event_id")).data).toHaveLength(1);
+    expect(await connectGithubTo(team, fake, 41)).toBe("connected");
+    // Disconnect kept the old row (who agreed, who withdrew); the reconnect is a new live row.
+    const rows = (await admin.from("intake_connections").select("status, revoked_by").eq("team_id", team.teamId).order("created_at")).data;
+    expect(rows).toEqual([
+      { status: "disconnected", revoked_by: team.founderId },
+      { status: "connected", revoked_by: null },
+    ]);
+    const again = await admin.from("intake_webhook_events").insert({ source: "github", event_id: "11111111-1111-4111-8111-111111111111", connection_id: null });
+    expect(again.error?.code).toBe("23505");
   });
 
   it("still disconnects when GitHub refuses the uninstall, and says so", async () => {

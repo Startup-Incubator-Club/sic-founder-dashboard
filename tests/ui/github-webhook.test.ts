@@ -154,8 +154,17 @@ describe("POST /api/webhooks/github", { timeout: 60_000 }, () => {
     expect(await events()).toEqual([]);
   });
 
+  // The newest connection row: a reconnect inserts a new one and keeps the old one as history.
   const connStatus = async () =>
-    (await admin.from("intake_connections").select("status, last_error_code").eq("team_id", team.teamId).single()).data;
+    (
+      await admin
+        .from("intake_connections")
+        .select("status, last_error_code")
+        .eq("team_id", team.teamId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+    ).data;
 
   it("installation deleted, confirmed by GitHub (404): the team is disconnected and its counts and ids deleted", async () => {
     await deliver("pull_request", merged());
@@ -210,6 +219,8 @@ describe("POST /api/webhooks/github", { timeout: 60_000 }, () => {
     expect((await connStatus())!.status).toBe("disconnected");
     fake.deleted.delete(41);
     expect(await connectGithubTo(team, fake, 41)).toBe("connected");
+    // The old row stays as the consent record; the reconnect is a new live row.
+    expect((await admin.from("intake_connections").select("status").eq("team_id", team.teamId)).data).toHaveLength(2);
     fake.deleted.add(41);
     const replay = await deliver("installation", { action: "deleted", installation: { id: 41 } }, { id });
     expect(await replay.json()).toMatchObject({ duplicate: true });

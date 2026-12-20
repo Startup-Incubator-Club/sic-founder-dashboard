@@ -124,17 +124,17 @@ export async function POST(req: Request): Promise<Response> {
   if (!linked || (linked.removed && !lifecycle)) return ok({ ignored: true });
   const known = linked;
 
-  // Replay protection: the first delivery of an id wins.
-  const seen = await db
-    .from("intake_webhook_events")
-    .insert({ source: "github", event_id: delivery, connection_id: known.connectionId });
+  // Replay protection: the first delivery of an id wins. One URL for the whole App and globally
+  // unique delivery ids, so connection_id is null (0015's unique key treats nulls as equal). That
+  // also keeps the id across a disconnect and reconnect: nothing deletes it but the 7-day prune.
+  const seen = await db.from("intake_webhook_events").insert({ source: "github", event_id: delivery, connection_id: null });
   if (seen.error) {
     if (seen.error.code === "23505") return ok({ duplicate: true });
     return new Response(null, { status: 500 });
   }
   /** Handling failed: forget the delivery id so GitHub's "Redeliver" (same id) is processed. */
   const fail = async (): Promise<Response> => {
-    const undo = await db.from("intake_webhook_events").delete().eq("source", "github").eq("event_id", delivery);
+    const undo = await db.from("intake_webhook_events").delete().eq("source", "github").is("connection_id", null).eq("event_id", delivery);
     if (undo.error) console.error("github webhook: could not release the delivery id:", undo.error.code);
     return new Response(null, { status: 500 });
   };

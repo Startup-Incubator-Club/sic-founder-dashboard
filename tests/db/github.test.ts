@@ -217,6 +217,48 @@ describe("GitHub installations and weekly counts (0016)", { timeout: 60_000 }, (
     expect((await anon().from("github_sync_state").select("*")).error).not.toBeNull();
   });
 
+  it("github_install_states is service role only, and a nonce is recorded once", async () => {
+    const admin = adminClient();
+    const row = { nonce: "abcdefghijklmnopqrstuv", profile_id: founderA, expires_at: new Date(Date.now() + 600_000).toISOString() };
+    expect((await admin.from("github_install_states").insert(row)).error).toBeNull();
+    expectCode((await admin.from("github_install_states").insert(row)).error, "23505");
+    expectCode((await admin.from("github_install_states").insert({ ...row, nonce: "bad nonce!" })).error, CHECK);
+    for (const u of [founderA, staff, keshif, reviewer]) {
+      const c = await asUser(u);
+      expectCode((await c.from("github_install_states").select("*")).error, PERMISSION_DENIED);
+      expectCode((await c.from("github_install_states").insert({ ...row, nonce: "zyxwvutsrqponmlkjihgfe" })).error, PERMISSION_DENIED);
+      expectCode((await c.from("github_install_states").delete().eq("nonce", row.nonce)).error, PERMISSION_DENIED);
+    }
+    expect((await anon().from("github_install_states").select("*")).error).not.toBeNull();
+  });
+
+  it("github_clear_team: one transaction; the live row is kept as history, a reconnect gets a new row", async () => {
+    await seed({ shareA: true });
+    const admin = adminClient();
+    for (const u of [founderA, staff]) {
+      expectCode(
+        (await (await asUser(u)).rpc("github_clear_team", { p_team: teamA, p_by: founderA, p_code: null })).error,
+        PERMISSION_DENIED,
+      );
+    }
+    const r = await admin.rpc("github_clear_team", { p_team: teamA, p_by: founderA, p_code: "uninstall_failed" });
+    expect(r.error).toBeNull();
+    expect(r.data).toBe(true);
+    expect((await admin.from("github_installations").select("id").eq("team_id", teamA)).data).toEqual([]);
+    expect((await admin.from("github_weekly_counts").select("team_id").eq("team_id", teamA)).data).toEqual([]);
+    const rows = (await admin.from("intake_connections").select("status, revoked_by, last_error_code, settings").eq("team_id", teamA)).data;
+    expect(rows).toEqual([{ status: "disconnected", revoked_by: founderA, last_error_code: "uninstall_failed", settings: {} }]);
+    // Team B is untouched.
+    expect((await admin.from("github_weekly_counts").select("team_id").eq("team_id", teamB)).data!.length).toBeGreaterThan(0);
+    // Nothing live left: a second call still clears, and reports no live connection.
+    expect((await admin.rpc("github_clear_team", { p_team: teamA, p_by: founderA, p_code: null })).data).toBe(false);
+    await connect(teamA, founderA, true);
+    expect((await admin.from("intake_connections").select("status").eq("team_id", teamA).order("created_at")).data!.map((c) => c.status).sort()).toEqual([
+      "connected",
+      "disconnected",
+    ]);
+  });
+
   it("github_installation_summary: founders of the team only; login and repo count, no ids", async () => {
     await seed({ shareA: true });
     const mine = await (await asUser(founderA)).rpc("github_installation_summary", { p_team: teamA });

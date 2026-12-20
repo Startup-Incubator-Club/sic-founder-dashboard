@@ -39,6 +39,7 @@ export const GITHUB_RUN_CODES: Record<string, string> = {
   github_rate_limited: "GitHub was busy; will retry",
   github_http: "GitHub had an error; will retry",
   github_bad_response: "GitHub sent something unexpected; will retry",
+  github_timeout: "GitHub did not answer in time; will retry",
   github_failed: "Could not reach GitHub; will retry",
   db_failed: "Could not save; will retry",
 };

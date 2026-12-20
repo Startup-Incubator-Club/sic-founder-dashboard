@@ -15,7 +15,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { pacificToday } from "@/lib/dates";
 import { adminClient } from "@/lib/supabase/admin";
-import { GITHUB_API, GITHUB_JSON_HEADERS, GithubError, assertAllowedGithubUrl, githubErrorFrom, type GithubClient } from "./client";
+import { GITHUB_API, GITHUB_JSON_HEADERS, GithubError, assertAllowedGithubUrl, githubErrorFrom, githubFetch, type GithubClient } from "./client";
 import { GITHUB_CONSENT_VERSION } from "./consent";
 import { weekStartOf, weeklyActivity, type GithubActivity } from "./counts";
 import { githubFromEnv, type GithubDeps } from "./fromEnv";
@@ -185,7 +185,8 @@ export async function syncTeamCounts(
     await db
       .from("intake_connections")
       .update({ last_sync_at: clock().toISOString(), last_error_code: code, ...(auth ? { status: "error" } : {}) })
-      .eq("id", conn.data.id);
+      .eq("id", conn.data.id)
+      .neq("status", "disconnected");
     await logRun(db, teamId, started, clock(), { status: "error", code, itemsRead: out.itemsRead });
     return out;
   }
@@ -222,7 +223,8 @@ export async function syncTeamCounts(
   await db
     .from("intake_connections")
     .update({ last_sync_at: clock().toISOString(), last_error_code: null, status: "connected" })
-    .eq("id", conn.data.id);
+    .eq("id", conn.data.id)
+    .neq("status", "disconnected");
   await logRun(db, teamId, started, clock(), { status: "ok", code: null, itemsRead: out.itemsRead });
   return out;
 }
@@ -270,10 +272,14 @@ export async function sweepAllGithub(
 
 /**
  * Removes everything GitHub-related for a team: installation ids, weekly counts and pending
- * GitHub drafts (none are made today), and withdraws the connection's consent. The counts go
- * too: they were shared under a consent that is now withdrawn (D7). Replay ids stay (the sweep
- * prunes them after 7 days), so an old delivery id cannot be replayed after a reconnect. The
- * write fence moves to now, so a recount still in flight cannot write counts back.
+ * GitHub drafts (none are made today), and withdraws the live connection's consent. The counts go
+ * too: they were shared under a consent that is now withdrawn (D7). One transaction
+ * (github_clear_team, 0016): the live connection row is locked and marked disconnected first, so a
+ * recount writing at the same moment either lands before and is deleted, or finds no live
+ * connection and writes nothing; the write fence moves to now as well. The disconnected row stays
+ * as the consent record (a reconnect inserts a new one). Replay ids stay (GitHub's carry no
+ * connection id; the sweep prunes them after 7 days), so an old delivery id cannot be replayed
+ * after a reconnect.
  */
 export async function clearGithubForTeam(
   db: SupabaseClient,
@@ -281,36 +287,13 @@ export async function clearGithubForTeam(
   opts: { revokedBy: string | null; code: string | null; now?: Date },
 ): Promise<void> {
   const now = opts.now ?? new Date();
-  const conn = await db.from("intake_connections").select("id").eq("team_id", teamId).eq("source", "github").maybeSingle();
-  if (conn.error) throw new Error(`Could not read the connection: ${conn.error.code}`);
-  const steps = [
-    db.from("github_weekly_counts").delete().eq("team_id", teamId),
-    db.from("github_installations").delete().eq("team_id", teamId),
-    db.from("intake_drafts").delete().eq("team_id", teamId).eq("source", "github").eq("status", "pending"),
-    db.from("intake_items").delete().eq("team_id", teamId).eq("source", "github"),
-  ];
-  for (const s of steps) {
-    const r = await s;
-    if (r.error) throw new Error(`Could not clear GitHub data: ${r.error.code}`);
-  }
-  const fence = await db
-    .from("github_sync_state")
-    .upsert({ team_id: teamId, written_started_at: now.toISOString() }, { onConflict: "team_id" });
-  if (fence.error) throw new Error(`Could not clear GitHub data: ${fence.error.code}`);
-  if (conn.data) {
-    const upd = await db
-      .from("intake_connections")
-      .update({
-        status: "disconnected",
-        cursor: null,
-        settings: {},
-        revoked_by: opts.revokedBy,
-        revoked_at: now.toISOString(),
-        last_error_code: opts.code,
-      })
-      .eq("id", conn.data.id);
-    if (upd.error) throw new Error(`Could not update the connection: ${upd.error.code}`);
-  }
+  const r = await db.rpc("github_clear_team", {
+    p_team: teamId,
+    p_by: opts.revokedBy,
+    p_code: opts.code,
+    p_at: now.toISOString(),
+  });
+  if (r.error) throw new Error(`Could not clear GitHub data: ${r.error.code}`);
   await logRun(db, teamId, now, now, { status: "skipped", code: opts.code ?? "disconnected" });
 }
 
@@ -382,7 +365,7 @@ export type InstallationState = "gone" | "suspended" | "active";
 export async function installationStateAtGithub(github: GithubDeps, installationId: number): Promise<InstallationState> {
   if (!Number.isSafeInteger(installationId) || installationId <= 0) throw new Error("invalid installation id");
   const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${installationId}`, "GET").toString();
-  const res = await github.fetch(url, {
+  const res = await githubFetch(github.fetch, url, {
     method: "GET",
     headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${github.appJwt()}` },
     redirect: "error",
@@ -476,7 +459,8 @@ export async function unsuspendInstallation(
     const upd = await db
       .from("intake_connections")
       .update({ status: "connected", last_error_code: null })
-      .eq("id", conn.data.id);
+      .eq("id", conn.data.id)
+      .neq("status", "disconnected");
     if (upd.error) throw new Error(`Could not update the connection: ${upd.error.code}`);
   }
   await logRun(db, teamId, now, now, { status: "skipped", code: "github_unsuspended" });

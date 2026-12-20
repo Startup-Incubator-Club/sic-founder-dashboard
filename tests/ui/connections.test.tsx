@@ -191,20 +191,20 @@ describe("connections actions", { timeout: 60_000 }, () => {
     const r = await disconnectGranolaAction({}, form({ confirm: "yes" }));
     expect(r.ok).toBe(true);
     // A later visit, not just the toast.
-    let page = html(await ConnectionsPage());
+    let page = html(await ConnectionsPage({}));
     expect(page).toContain("Our webhook may still be registered in Granola.");
     expect(page).toContain("Settings, Connectors, Webhooks");
     expect(page).toMatch(/When you disconnected on [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M/);
     expect(page).toContain("Not connected."); // and the connect form is still offered
     expect((await connectGranolaAction({}, connectForm())).ok).toBe(true);
-    page = html(await ConnectionsPage());
+    page = html(await ConnectionsPage({}));
     expect(page).not.toContain("Our webhook may still be registered");
   });
 
   it("a clean disconnect shows no webhook notice", async () => {
     await connectGranolaAction({}, connectForm());
     await disconnectGranolaAction({}, form({ confirm: "yes" }));
-    expect(html(await ConnectionsPage())).not.toContain("Our webhook may still be registered");
+    expect(html(await ConnectionsPage({}))).not.toContain("Our webhook may still be registered");
   });
 
   it("staff calling the actions are redirected and nothing is stored", async () => {

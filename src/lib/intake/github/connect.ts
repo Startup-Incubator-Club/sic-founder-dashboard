@@ -18,7 +18,14 @@ import { hasConsented } from "@/lib/consent";
 import type { Ctx } from "@/lib/data/ctx";
 import type { IntakeRunRow } from "@/lib/data/types";
 import { adminClient } from "@/lib/supabase/admin";
-import { deleteInstallation, exchangeOAuthCode, makeState, verifyState, verifyUserHasInstallation } from "./app";
+import {
+  deleteInstallation,
+  exchangeOAuthCode,
+  makeState,
+  verifyState,
+  verifyUserHasInstallation,
+  type InstallState,
+} from "./app";
 import { GithubError } from "./client";
 import { GITHUB_CONSENT_VERSION } from "./consent";
 import { DEMO_INSTALLATION_ID, githubConfig, githubFromEnv, githubMode, type GithubDeps } from "./fromEnv";
@@ -158,9 +165,77 @@ const CallbackQuery = z.object({
 });
 
 /**
+ * Records the state's nonce, so each install link works once. "bad_state" when it was used
+ * already. Expired records are pruned on the way (a state is refused after STATE_TTL_MS anyway).
+ */
+async function spendState(
+  db: ReturnType<typeof adminClient>,
+  state: InstallState,
+  profileId: string,
+  now: Date,
+): Promise<"ok" | "bad_state" | "failed"> {
+  await db.from("github_install_states").delete().lt("expires_at", now.toISOString());
+  const ins = await db
+    .from("github_install_states")
+    .insert({ nonce: state.nonce, profile_id: profileId, used_at: now.toISOString(), expires_at: state.expiresAt.toISOString() });
+  if (!ins.error) return "ok";
+  return ins.error.code === "23505" ? "bad_state" : "failed";
+}
+
+/**
+ * Makes the team's GitHub connection live under the current consent. A live row (connected or
+ * error, e.g. a second installation for the same team) is updated in place, and only while it is
+ * still live. Otherwise a NEW row is inserted: earlier, disconnected rows stay as the consent
+ * record (D7). A concurrent connect that went live first (23505 on intake_connections_one_live)
+ * is taken as the live row and updated.
+ */
+async function linkConnection(
+  db: ReturnType<typeof adminClient>,
+  team: string,
+  profileId: string,
+  now: Date,
+): Promise<{ error: { code?: string } | null }> {
+  const fields = {
+    status: "connected",
+    consent_version: GITHUB_CONSENT_VERSION,
+    consented_by: profileId,
+    consented_at: now.toISOString(),
+    // The D1 exception: the consent text says staff and Keshif see the weekly numbers.
+    settings: { share_counts_with_staff: true },
+    last_error_code: null,
+  };
+  const updateLive = async () => {
+    const live = await db
+      .from("intake_connections")
+      .select("id")
+      .eq("team_id", team)
+      .eq("source", "github")
+      .neq("status", "disconnected")
+      .maybeSingle();
+    if (live.error) return { found: true, error: live.error };
+    if (!live.data) return { found: false, error: null };
+    const upd = await db
+      .from("intake_connections")
+      .update(fields)
+      .eq("id", live.data.id)
+      .neq("status", "disconnected")
+      .select("id");
+    if (upd.error) return { found: true, error: upd.error };
+    return { found: (upd.data ?? []).length > 0, error: null };
+  };
+  const first = await updateLive();
+  if (first.found) return { error: first.error };
+  const ins = await db.from("intake_connections").insert({ team_id: team, source: "github", ...fields });
+  if (!ins.error || ins.error.code !== "23505") return { error: ins.error };
+  const again = await updateLive();
+  return { error: again.found ? again.error : (again.error ?? { code: "23505" }) };
+}
+
+/**
  * Checks everything, then links the installation to the founder's team. Order matters: state
- * (HMAC, expiry, this profile) -> team through RLS and consent -> GitHub code exchange ->
- * GitHub confirms the installation is the user's -> write. Nothing is written before the last step.
+ * (HMAC, expiry, this profile) -> team through RLS and consent -> state used once (its nonce is
+ * recorded; nothing else) -> GitHub code exchange -> GitHub confirms the installation is the
+ * user's -> write. No installation or connection is written before the last step.
  */
 export async function completeGithubInstall(
   ctx: Ctx,
@@ -183,6 +258,11 @@ export async function completeGithubInstall(
   if (!state) return { code: "bad_state" };
   const team = await founderTeam(ctx, { requireConsent: true });
   if (!team || team !== state.teamId) return { code: "forbidden" };
+  // Single use: the first callback with this state records its nonce; a replay of the same
+  // callback URL (browser history, a leaked link) is refused before GitHub is asked anything.
+  const db = adminClient();
+  const used = await spendState(db, state, ctx.userId, now);
+  if (used !== "ok") return { code: used };
   if (query.setup_action === "request") return { code: "requested" };
   const q = CallbackQuery.safeParse({ code: query.code, installation_id: query.installation_id, state: query.state });
   if (!q.success) return { code: "invalid" };
@@ -198,7 +278,6 @@ export async function completeGithubInstall(
   }
   if (!verified) return { code: "not_yours" };
 
-  const db = adminClient();
   const existing = await db
     .from("github_installations")
     .select("id, team_id, removed_at")
@@ -229,23 +308,7 @@ export async function completeGithubInstall(
       });
   if (inst.error) return { code: inst.error.code === "23505" ? "taken" : "failed" };
 
-  const conn = await db.from("intake_connections").upsert(
-    {
-      team_id: team,
-      source: "github",
-      status: "connected",
-      consent_version: GITHUB_CONSENT_VERSION,
-      consented_by: ctx.userId,
-      consented_at: now.toISOString(),
-      revoked_by: null,
-      revoked_at: null,
-      cursor: null,
-      // The D1 exception: the consent text says staff and Keshif see the weekly numbers.
-      settings: { share_counts_with_staff: true },
-      last_error_code: null,
-    },
-    { onConflict: "team_id,source" },
-  );
+  const conn = await linkConnection(db, team, ctx.userId, now);
   if (conn.error) {
     // Undo the installation row we just wrote, so the founder's "nothing was saved" holds. If
     // that fails too, the row is harmless (sync needs a live connection; a retry re-links it),
@@ -283,7 +346,7 @@ export async function reconsentGithub(
     })
     .eq("team_id", team)
     .eq("source", "github")
-    .in("status", ["connected", "error"])
+    .neq("status", "disconnected")
     .select("id");
   if (upd.error) return { ok: false, code: "failed" };
   if ((upd.data ?? []).length === 0) return { ok: false, code: "not_connected" };
@@ -302,9 +365,15 @@ export async function disconnectGithub(
   const team = await founderTeam(ctx, { requireConsent: false });
   if (!team) return { ok: false, code: "forbidden" };
   const db = adminClient();
-  const conn = await db.from("intake_connections").select("id, status").eq("team_id", team).eq("source", "github").maybeSingle();
+  const conn = await db
+    .from("intake_connections")
+    .select("id")
+    .eq("team_id", team)
+    .eq("source", "github")
+    .neq("status", "disconnected")
+    .maybeSingle();
   if (conn.error) return { ok: false, code: "failed" };
-  if (!conn.data || conn.data.status === "disconnected") return { ok: false, code: "not_connected" };
+  if (!conn.data) return { ok: false, code: "not_connected" };
 
   const installs = await db.from("github_installations").select("installation_id").eq("team_id", team).is("removed_at", null);
   if (installs.error) return { ok: false, code: "failed" };

@@ -223,10 +223,13 @@ begin
   if s.written_started_at is not null and s.written_started_at > p_started then
     return false;
   end if;
-  if not exists (
-    select 1 from public.intake_connections c
-    where c.team_id = p_team and c.source = 'github' and c.status in ('connected', 'error')
-  ) then
+  -- The team's live GitHub connection, locked FOR SHARE: github_clear_team (FOR UPDATE on
+  -- the same row) either ran first, and nothing is written, or waits for this write to
+  -- commit and then deletes it. A disconnect is never undone by a recount in flight.
+  perform 1 from public.intake_connections c
+    where c.team_id = p_team and c.source = 'github' and c.status <> 'disconnected'
+    for share;
+  if not found then
     return false;
   end if;
 
@@ -263,3 +266,79 @@ $$;
 
 revoke execute on function github_write_counts(uuid, timestamptz, timestamptz, date, jsonb) from public, anon, authenticated;
 grant execute on function github_write_counts(uuid, timestamptz, timestamptz, date, jsonb) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- github_clear_team(p_team, p_by, p_code, p_at): disconnect (D7), in ONE transaction.
+-- Locks the team's live GitHub connection FOR UPDATE (if any) and marks it disconnected
+-- (revoked_by/at, cursor and settings cleared, last_error_code = p_code). The row stays
+-- as the consent record; a reconnect inserts a new one. Then deletes the team's weekly
+-- counts, installation ids, pending GitHub drafts and per-item hashes, and moves the
+-- write fence to p_at so a recount that started earlier cannot write afterwards.
+-- Replay ids (intake_webhook_events, connection_id null for GitHub) are KEPT: the sweep
+-- prunes them after 7 days, so a captured delivery id cannot be replayed after a
+-- reconnect. Returns whether a live connection was disconnected. Service role only.
+-- ---------------------------------------------------------------------------
+
+create function github_clear_team(p_team uuid, p_by uuid, p_code text, p_at timestamptz default now())
+returns boolean
+language plpgsql
+volatile
+security invoker
+set search_path = public
+as $$
+declare
+  conn_id uuid;
+  at timestamptz := coalesce(p_at, now());
+begin
+  select c.id into conn_id
+    from public.intake_connections c
+    where c.team_id = p_team and c.source = 'github' and c.status <> 'disconnected'
+    for update;
+
+  if conn_id is not null then
+    update public.intake_connections
+      set status = 'disconnected',
+          cursor = null,
+          settings = '{}'::jsonb,
+          revoked_by = p_by,
+          revoked_at = at,
+          last_error_code = p_code
+      where id = conn_id;
+  end if;
+
+  delete from public.github_weekly_counts w where w.team_id = p_team;
+  delete from public.github_installations g where g.team_id = p_team;
+  delete from public.intake_drafts d where d.team_id = p_team and d.source = 'github' and d.status = 'pending';
+  delete from public.intake_items i where i.team_id = p_team and i.source = 'github';
+
+  insert into public.github_sync_state (team_id, written_started_at) values (p_team, at)
+  on conflict (team_id) do update
+    set written_started_at = greatest(coalesce(github_sync_state.written_started_at, excluded.written_started_at), excluded.written_started_at);
+  return conn_id is not null;
+end
+$$;
+
+revoke execute on function github_clear_team(uuid, uuid, text, timestamptz) from public, anon, authenticated;
+grant execute on function github_clear_team(uuid, uuid, text, timestamptz) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- github_install_states: single-use install `state`. The callback records the state's
+-- nonce the first time it is used; a replayed callback with the same state hits the
+-- primary key (23505) and is refused. Expired rows are pruned by the callback itself.
+-- Service role only: RLS on, no policies, every grant revoked.
+-- ---------------------------------------------------------------------------
+
+create table github_install_states (
+  nonce text primary key check (nonce ~ '^[A-Za-z0-9_-]{16,64}$'),
+  profile_id uuid not null references profiles (id) on delete cascade,
+  used_at timestamptz not null default now(),
+  -- The state's own expiry; the row is useless after it (an expired state is refused anyway).
+  expires_at timestamptz not null
+);
+
+create index on github_install_states (expires_at);
+
+revoke all on github_install_states from anon;
+revoke all on github_install_states from authenticated;
+alter table github_install_states enable row level security;
+-- No policies: service role only.

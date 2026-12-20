@@ -102,6 +102,20 @@ describe("GET /api/github/callback", { timeout: 60_000 }, () => {
     expect((await countsOf(team.teamId)).length).toBeGreaterThan(0);
   });
 
+  it("a state works once: replaying the same callback is refused before GitHub is asked", async () => {
+    const q = await query();
+    expect(status(await call(q))).toBe("connected");
+    const before = fake.requests.length;
+    const conn = (await admin.from("intake_connections").select("*").eq("team_id", team.teamId).single()).data;
+    expect(status(await call(q))).toBe("bad_state");
+    expect(fake.requests).toHaveLength(before);
+    expect((await admin.from("intake_connections").select("*").eq("team_id", team.teamId).single()).data).toEqual(conn);
+    // A state spent on a failed attempt is spent too: the founder starts again from the page.
+    const spent = await query({ code: "stolen_code" });
+    expect(status(await call(spent))).toBe("denied");
+    expect(status(await call({ ...spent, code: "fake_code" }))).toBe("bad_state");
+  });
+
   it("rejects a tampered state", async () => {
     const q = await query();
     const [payload, mac] = q.state.split(".");
