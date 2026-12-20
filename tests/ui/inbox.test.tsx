@@ -137,6 +137,13 @@ describe("inbox list", () => {
     const granola = toDraftView(pending(12, { source: "granola", flags: ["held_on_from_item_date"] }));
     expect(granola.warnings).toEqual(["Date filled in from the item's own date — check it."]);
     expect(toDraftView(pending(13, { flags: ["held_on_missing"] })).warnings[0]).toMatch(/left blank/);
+    // An imported item has no "your text" to point at: its own date was unusable.
+    expect(toDraftView(pending(14, { source: "granola", flags: ["held_on_missing"] })).warnings).toEqual([
+      "Date left blank: the item had no date between 2026-01-01 and tomorrow. Fill it in.",
+    ]);
+    expect(toDraftView(pending(15, { flags: ["held_on_missing"] })).warnings).toEqual([
+      "Date left blank: no date we could check was written in your text. Fill it in.",
+    ]);
   });
 
   it("the quotes caption says they are normalised, not word for word", () => {

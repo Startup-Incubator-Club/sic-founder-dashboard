@@ -209,7 +209,9 @@ const intakeExtractProducer: Producer = (user) => {
     .split("\n")
     .map((l) => l.trim())
     // Quotable lines only: the extract schema takes quotes of at most INTAKE_MODEL_QUOTE_MAX_CHARS.
-    .filter((l) => l.length >= 8 && l.length <= INTAKE_MODEL_QUOTE_MAX_CHARS);
+    .filter((l) => l.length >= 8 && l.length <= INTAKE_MODEL_QUOTE_MAX_CHARS)
+    // Not a section heading such as "Founder's own notes:" or "Transcript:" (short, ends with a colon).
+    .filter((l) => !(l.endsWith(":") && l.length < 40));
   const NUM = /\$?\d{1,3}(?:,\d{3})+(?:\.\d+)?|\$?\d+(?:\.\d+)?/;
   const withNumber = (dollar: boolean) => {
     for (const line of lines) {

@@ -55,7 +55,11 @@ export function flagWarnings(flags: readonly string[], source: IntakeSource): st
           : `${label} filled in from the item's own date — check it.`,
       );
     } else if (flags.includes(`${field}_not_in_source`) || flags.includes(`${field}_missing`)) {
-      out.push(`${label} left blank: no date we could check was written in your text. Fill it in.`);
+      out.push(
+        source === "chat" || source === "paste"
+          ? `${label} left blank: no date we could check was written in your text. Fill it in.`
+          : `${label} left blank: the item had no date between 2026-01-01 and tomorrow. Fill it in.`,
+      );
     } else if (flags.includes(`${field}_cleared_out_of_window`)) {
       out.push(`${label} left blank: the date given is outside 2026-01-01 to tomorrow. Fill it in.`);
     }

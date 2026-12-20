@@ -153,4 +153,15 @@ describe("runExtraction", () => {
       expect.objectContaining({ kind: "spend", fields: expect.objectContaining({ amount_cents: 1250 }), quotes: ["Total charged: $12.50"] }),
     ]);
   });
+
+  it("the demo client skips section headings like \"Founder's own notes:\" when it picks a quote", async () => {
+    const note = "Founder's own notes:\nDana re-enters every shift schedule by hand.\n\nTranscript:\nFounder: How do you schedule today?";
+    const r = await runExtraction({ llm: demoLlm(), origin: "granola", text: note, itemDate: ITEM_DATE, now: NOW, budget });
+    expect(r.drafts).toHaveLength(1);
+    expect(r.drafts[0].quotes).toEqual(["Dana re-enters every shift schedule by hand."]);
+    // A long line ending in a colon is still prose, not a heading.
+    const prose = "She told us the hardest part of every single week is this:\nshort";
+    const p = await runExtraction({ llm: demoLlm(), origin: "chat", text: prose, itemDate: ITEM_DATE, now: NOW, budget });
+    expect(p.drafts[0]?.quotes).toEqual(["She told us the hardest part of every single week is this:"]);
+  });
 });

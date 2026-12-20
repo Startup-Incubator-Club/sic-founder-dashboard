@@ -68,7 +68,9 @@ button.secondary { background: #fff; color: #0b57d0; border: 1px solid #0b57d0; 
 .quotes figcaption { font-size: 0.85rem; color: #555; margin-bottom: 4px; }
 .quotes blockquote { margin: 0 0 6px; padding: 6px 10px; border-left: 3px solid #0b57d0; background: #f3f6fc; font-style: italic; white-space: pre-wrap; }
 .collision { margin: 0 0 12px; background: #fffbea; border-color: #e0c060; }
-.collision legend { font-weight: 600; padding: 0 4px; }
+/* Floated so a long legend wraps inside the box instead of across its top border (phones). */
+.collision legend { float: left; width: 100%; font-weight: 600; padding: 0; margin: 0 0 4px; }
+.collision legend + * { clear: both; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 8px; }
 .compare p { margin: 0; padding: 8px; background: #fff; border: 1px solid #ddd; border-radius: 6px; font-weight: 600; }
 .collision .radio { display: flex; min-height: 44px; }
