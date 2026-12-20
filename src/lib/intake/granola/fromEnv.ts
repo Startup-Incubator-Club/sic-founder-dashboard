@@ -14,6 +14,8 @@ export type GranolaFactory = (apiKey: string) => GranolaClient;
 /** Ids follow Granola's patterns: `fol_` / `not_` plus 14 letters or digits. */
 export const DEMO_FOLDER_ID = "fol_DEMOINTERVIEWS";
 export const DEMO_NOTE_ID = "not_DEMONOTE000001";
+/** The demo note's meeting time: Dec 18, 2026, 10:00 Pacific. */
+export const DEMO_NOTE_CREATED_AT = "2026-12-18T18:00:00Z";
 
 /** What the fake accepts as a key: Granola keys start "grn_". Anything else is a 401, like the API. */
 const FAKE_KEY = /^grn_[A-Za-z0-9_-]{4,200}$/;
@@ -28,6 +30,11 @@ function demoGranola(): FakeGranola {
       fakeNote({
         id: DEMO_NOTE_ID,
         title: "Call with a clinic manager",
+        // A past date inside the log window (2026-01-01 to tomorrow), so the demo draft's date is
+        // filled in from the note, as a real note's would be. fakeNote's default date is in 2027,
+        // which is outside the window and left the demo draft's date blank.
+        created_at: DEMO_NOTE_CREATED_AT,
+        updated_at: DEMO_NOTE_CREATED_AT,
         folderIds: [DEMO_FOLDER_ID],
         private_notes_text:
           "Spoke with Dana, nurse manager at a small clinic. She re-enters every shift schedule by hand.",

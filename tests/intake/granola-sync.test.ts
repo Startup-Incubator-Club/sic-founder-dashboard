@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INTAKE_EXTRACT_CAP_GLOBAL_DAY, INTAKE_EXTRACT_CAP_PER_TEAM_DAY } from "@/lib/agents/limits";
 import { confirmDraft } from "@/lib/intake/drafts";
 import { GranolaError } from "@/lib/intake/granola/client";
+import { DEMO_NOTE_ID, fakeGranola, setFakeGranola } from "@/lib/intake/granola/fromEnv";
 import { nextCursor, processNote, sweepAllGranola, sweepTeam } from "@/lib/intake/granola/sync";
+import { flagWarnings } from "@/lib/intake/inboxView";
+import { demoLlm } from "@/lib/agents/llm";
 import { adminClient, resetDb } from "../db/helpers";
 import { recordingLlm } from "../agents/fakeIntakeLlm";
 import {
@@ -11,6 +14,7 @@ import {
   FOUNDER_NOTES,
   SORT_INTERVIEW,
   TRANSCRIPT_LINE,
+  FOLDER,
   connectTo,
   connectionOf,
   draftsOf,
@@ -71,6 +75,34 @@ describe("processNote (webhook path)", { timeout: 60_000 }, () => {
     const runs = await runsOf(team.teamId);
     const last = runs[runs.length - 1];
     expect(last).toMatchObject({ source: "granola", status: "ok", items_read: 1, drafts_made: 1, sort_calls: 1, extract_calls: 1 });
+  });
+
+  it("dates the draft from the note's own Pacific date, with the item-date flag and wording", async () => {
+    // 06:30 UTC on Dec 19 is 22:30 on Dec 18 in San Diego.
+    const fake = seededFake([interviewNote(1, { created_at: "2026-12-19T06:30:00Z" })]);
+    await connectTo(team, fake);
+    const r = await processNote(team.teamId, noteId(1), { granola: () => fake, llm: recordingLlm([SORT_INTERVIEW, EXTRACT_INTERVIEW]), now: clock });
+    expect(r).toMatchObject({ outcome: "drafted", drafts: 1 });
+    const [d] = await draftsOf(team.teamId);
+    expect(d).toMatchObject({ kind: "interview", source: "granola" });
+    expect(d.proposed.held_on).toBe("2026-12-18");
+    expect(d.flags).toContain("held_on_from_item_date");
+    expect(d.flags).not.toContain("held_on_missing");
+    expect(flagWarnings(d.flags, "granola")).toEqual(["Date filled in from the item's own date — check it."]);
+  });
+
+  it("the local demo note (GRANOLA_MODE=fake, demo model) gets its date from the note, not 'left blank'", async () => {
+    setFakeGranola(null);
+    const demo = fakeGranola().notes.get(DEMO_NOTE_ID)!;
+    const fake = seededFake([{ ...demo, folderIds: [FOLDER] }]);
+    await connectTo(team, fake);
+    const r = await processNote(team.teamId, DEMO_NOTE_ID, { granola: () => fake, llm: demoLlm(), now: clock });
+    expect(r).toMatchObject({ outcome: "drafted", drafts: 1 });
+    const [d] = await draftsOf(team.teamId);
+    expect(d.proposed.held_on).toBe("2026-12-18");
+    expect(d.flags).toContain("held_on_from_item_date");
+    expect(flagWarnings(d.flags, "granola").join(" ")).not.toMatch(/left blank/);
+    setFakeGranola(null);
   });
 
   it("the same note twice (retry, or webhook then sweep) makes one draft and one set of model calls", async () => {
