@@ -181,7 +181,7 @@ export default async function GatePage() {
       )}
 
       {eligible ? (
-        <div className="card">
+        <div className="card gate-eligible">
           <p>
             <strong>{ELIGIBLE_TEXT}</strong>
           </p>

@@ -314,7 +314,7 @@ describe("founder visibility", () => {
       expect(section).not.toMatch(BANNED);
     }
     const strongGate = await gateHtml(seed.users.strong);
-    const prompt = /<div class="card">[\s\S]*?Checklist complete\.[\s\S]*?<\/div>/.exec(strongGate)?.[0] ?? "";
+    const prompt = /<div class="card gate-eligible">[\s\S]*?Checklist complete\.[\s\S]*?<\/div>/.exec(strongGate)?.[0] ?? "";
     expect(prompt).not.toBe("");
     expect(prompt).not.toMatch(BANNED);
 
