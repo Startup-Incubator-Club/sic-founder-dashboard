@@ -8,10 +8,14 @@
  * (from team_members, never from input), founders insert drafts and sync log lines for chat and
  * paste only, and nothing here uses adminClient().
  *
- * Order: founder role, team, consent, empty/length, dedupe (by sourceHash, no model call),
- * per-team caps (no model call when over), runExtraction, insertDrafts. Every path that gets past
- * the identity checks writes one sync log line (recordRun) with counts and a short code only,
- * never the text (D4, D10).
+ * Order: founder role, team, consent, empty/length, dedupe (by sourceHash, no model call), then
+ * RESERVE the one extract call (reserveRun -> intake_reserve in 0014: hard per-team and global
+ * caps, checked and recorded under a lock in Postgres BEFORE the call, so parallel submissions
+ * cannot get past the cap), runExtraction, insertDrafts, finishRun. Every check that can stop a
+ * submission without the model runs before the reservation, so only submissions that reach the
+ * model use up the chat allowance. Every path past the identity checks leaves one sync log line
+ * with counts and a short code only, never the text (D4, D10). If finishRun fails, the
+ * reservation still counts.
  *
  * The extraction runs while the founder waits (one extract call, INTAKE_TIMEOUT_MS at most), so
  * the box can say how many drafts it made. The design doc proposed after(); see the P1 report.
@@ -21,10 +25,9 @@ import type { LlmClient } from "@/lib/agents/llm";
 import { INTAKE_MAX_CHAT_CHARS, INTAKE_MAX_ITEM_CHARS } from "@/lib/agents/limits";
 import { hasConsented } from "@/lib/consent";
 import type { Ctx } from "@/lib/data/ctx";
-import type { IntakeRunStatus } from "@/lib/data/types";
 import { pacificToday } from "@/lib/dates";
-import { budgetFrom, canSubmit, CAPPED_MESSAGE } from "./caps";
-import { insertDrafts, recordRun, usageToday, type NewRun } from "./drafts";
+import { CAPPED_MESSAGE } from "./caps";
+import { finishRun, insertDrafts, logSkipped, reserveRun, type RunOutcome } from "./drafts";
 import type { Dropped } from "./extract";
 import { runExtraction, sourceHash, type RunExtractionResult } from "./pipeline";
 
@@ -93,10 +96,9 @@ function errorCodeFor(r: RunExtractionResult, drafts: number): string | null {
   return r.status === "capped" ? "cap" : r.status;
 }
 
-function runStatusFor(r: RunExtractionResult): IntakeRunStatus {
+function runStatusFor(r: RunExtractionResult): RunOutcome["status"] {
   if (r.status === "ok") return "ok";
   if (r.status === "error") return "error";
-  if (r.status === "capped") return "capped";
   return "skipped";
 }
 
@@ -121,18 +123,17 @@ export async function submitText(
     return result("refused", "Please accept the consent screen first.");
   }
 
-  const startedAt = now.toISOString();
-  const log = async (run: Omit<NewRun, "source" | "startedAt">) => {
-    const r = await recordRun(ctx, { source: origin, startedAt, finishedAt: new Date().toISOString(), itemsRead: 1, ...run });
+  const skip = async (code: string) => {
+    const r = await logSkipped(ctx, origin, code);
     if (!r.ok) console.error(`intake sync log failed (${origin}):`, r.error.code);
   };
 
   if (text.trim().length === 0) {
-    await log({ status: "skipped", errorCode: "empty" });
+    await skip("empty");
     return result("invalid", `Write something first.`);
   }
   if (text.length > SUBMIT_MAX_CHARS[origin]) {
-    await log({ status: "skipped", errorCode: "too_long" });
+    await skip("too_long");
     return result(
       "invalid",
       `That ${LABEL[origin]} is longer than ${SUBMIT_MAX_CHARS[origin].toLocaleString("en-US")} characters. Paste the part that matters.`,
@@ -150,18 +151,27 @@ export async function submitText(
     .limit(1);
   if (dup.error) throw new Error(`Could not check earlier drafts: ${dup.error.message}`);
   if ((dup.data ?? []).length > 0) {
-    await log({ status: "skipped", errorCode: "already_drafted" });
+    await skip("already_drafted");
     return result(
       "duplicate",
       `You already sent this ${LABEL[origin]}. Its drafts are in your inbox, or you have already handled them.`,
     );
   }
 
-  const budget = budgetFrom(await usageToday(ctx));
-  if (!canSubmit(budget)) {
-    await log({ status: "capped", errorCode: "cap" });
-    return result("capped", CAPPED_MESSAGE);
+  // The hard cap: reserve the one extract call before making it. A refusal is logged by the
+  // database itself; any failure to reserve means no model call.
+  const reservation = await reserveRun(ctx, origin, { extract: 1 });
+  if (!reservation.ok) {
+    if ("refused" in reservation) return result("capped", CAPPED_MESSAGE);
+    console.error(`intake reservation failed (${origin}):`, reservation.error.code);
+    return result("error", "Drafting did not work this time. Nothing was saved. Please try again later.");
   }
+  const runId = reservation.runId;
+  const finish = async (outcome: RunOutcome) => {
+    const f = await finishRun(ctx, runId, outcome);
+    // The reservation keeps counting toward today's caps even when this fails.
+    if (!f.ok) console.error(`intake sync log finish failed (${origin}):`, f.error.code);
+  };
 
   const r = await runExtraction({
     llm,
@@ -169,7 +179,7 @@ export async function submitText(
     text,
     itemDate: pacificToday(now),
     now,
-    budget: { sort: budget.sort, extract: budget.extract },
+    budget: { sort: 0, extract: 1 },
   });
 
   let draftsMade = 0;
@@ -186,6 +196,7 @@ export async function submitText(
         sourceHash: r.hash,
         proposed: d.fields as Record<string, unknown>,
         quotes: d.quotes,
+        flags: d.flags,
       })),
     );
     if (ins.ok) draftsMade = ins.ids.length;
@@ -198,7 +209,7 @@ export async function submitText(
     extractCalls: r.extractCalls,
   };
   if (insertError) {
-    await log({ status: "error", errorCode: insertError, ...counts });
+    await finish({ status: "error", errorCode: insertError, ...counts });
     return result(
       "error",
       insertError === "inbox_full"
@@ -206,7 +217,7 @@ export async function submitText(
         : "The drafts could not be saved. Please try again.",
     );
   }
-  await log({ status: runStatusFor(r), errorCode: errorCodeFor(r, draftsMade), draftsMade, ...counts });
+  await finish({ status: runStatusFor(r), errorCode: errorCodeFor(r, draftsMade), draftsMade, ...counts });
 
   const droppedReasons = summariseDropped(r.dropped.filter((d) => d.reason !== "extract_failed" && d.reason !== "sort_failed"));
   switch (r.status) {

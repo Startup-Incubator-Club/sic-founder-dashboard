@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { INTAKE_EXTRACT_MAX_TOKENS, INTAKE_TIMEOUT_MS } from "@/lib/agents/limits";
+import {
+  INTAKE_EXTRACT_MAX_TOKENS,
+  INTAKE_MAX_DRAFTS_PER_ITEM,
+  INTAKE_MODEL_QUOTE_MAX_CHARS,
+  INTAKE_MODEL_QUOTES_PER_DRAFT,
+  INTAKE_TIMEOUT_MS,
+} from "@/lib/agents/limits";
 import {
   buildExtractPrompt,
   checkDraft,
   EXTRACT_SYSTEM,
   extractItem,
+  FIELD_MAX,
   extractOutputSchema,
   type ModelDraft,
 } from "@/lib/intake/extract";
@@ -58,6 +65,77 @@ describe("extract call", () => {
     const bigSpend = { kind: "spend", fields: { amount_cents: 100_000_001, what: "x", outcome_bought: null }, quotes: ["Paid $49.00"] };
     expect(extractOutputSchema.safeParse({ drafts: [bigSpend] }).success).toBe(false);
     expect(extractOutputSchema.safeParse({ drafts: [{ ...bigSpend, fields: { ...bigSpend.fields, amount_cents: 12.5 } }] }).success).toBe(false);
+  });
+});
+
+describe("output size fits the token cap (design doc, Caps)", () => {
+  // The longest reply the schema allows, for each kind: every text at its maximum, every quote at
+  // its maximum, INTAKE_MAX_DRAFTS_PER_ITEM drafts. At about 4 characters a token it must fit in
+  // INTAKE_EXTRACT_MAX_TOKENS, or a legitimate reply would be cut off and the whole item lost.
+  const x = (n: number) => "x".repeat(n);
+  const quotes = Array.from({ length: INTAKE_MODEL_QUOTES_PER_DRAFT }, () => x(INTAKE_MODEL_QUOTE_MAX_CHARS));
+  const longest: Record<string, ModelDraft> = {
+    interview: { kind: "interview", fields: { held_on: "2026-12-15", person: x(FIELD_MAX.person), notes: x(FIELD_MAX.notes), assumption: x(FIELD_MAX.assumption) }, quotes },
+    experiment: {
+      kind: "experiment",
+      fields: { hypothesis: x(FIELD_MAX.hypothesis), test: x(FIELD_MAX.test), success_bar: x(FIELD_MAX.success_bar), data: x(FIELD_MAX.data), result: x(FIELD_MAX.result) },
+      quotes,
+    },
+    metric: { kind: "metric", fields: { metric: x(FIELD_MAX.metric), stage: "acquisition", value: -1234567.891, period_start: "2026-12-15" }, quotes },
+    spend: { kind: "spend", fields: { amount_cents: 100_000_000, what: x(FIELD_MAX.what), outcome_bought: x(FIELD_MAX.outcome_bought) }, quotes },
+  };
+
+  it.each(Object.keys(longest))("%s: %i longest drafts stay under the cap", (kind) => {
+    const reply = { drafts: Array(INTAKE_MAX_DRAFTS_PER_ITEM).fill(longest[kind]) };
+    expect(extractOutputSchema.safeParse(reply).success).toBe(true);
+    expect(JSON.stringify(reply).length / 4).toBeLessThanOrEqual(INTAKE_EXTRACT_MAX_TOKENS);
+  });
+
+  it("anything longer fails the schema", () => {
+    expect(extractOutputSchema.safeParse({ drafts: [interview({ notes: x(FIELD_MAX.notes + 1) })] }).success).toBe(false);
+    expect(extractOutputSchema.safeParse({ drafts: [interview({}, [...quotes, "I spend 20 minutes"])] }).success).toBe(false);
+    expect(extractOutputSchema.safeParse({ drafts: [interview({}, [x(INTAKE_MODEL_QUOTE_MAX_CHARS + 1)])] }).success).toBe(false);
+  });
+
+  it("the prompt asks for short fields and at most two quotes", () => {
+    expect(EXTRACT_SYSTEM).toMatch(/one or two quotes/);
+    expect(EXTRACT_SYSTEM).toMatch(/notes under 110 words/);
+  });
+});
+
+describe("checkDraft: chat and paste-in dates must be written in the text", () => {
+  const CHAT = "Met Priya on Jan 5th. She counts cups by hand every morning before opening.";
+  const q = ["She counts cups by hand every morning"];
+  const chatOpts = { ...opts, sourceText: CHAT, origin: "chat" as const };
+
+  it("a date written in a form a person would use is kept", () => {
+    const r = checkDraft(interview({ held_on: "2026-01-05" }, q), 0, chatOpts);
+    expect(r.ok && r.draft.kind === "interview" && r.draft.fields.held_on).toBe("2026-01-05");
+    expect(r.ok && r.draft.flags).toEqual([]);
+  });
+
+  it("a date not in the text is blanked, the item date used, and both flags kept", () => {
+    for (const origin of ["chat", "paste"] as const) {
+      const r = checkDraft(interview({ held_on: "2026-01-06" }, q), 0, { ...chatOpts, origin });
+      expect(r.ok && r.draft.kind === "interview" && r.draft.fields.held_on).toBe(ITEM_DATE);
+      expect(r.ok && r.draft.flags).toEqual(["held_on_not_in_source", "held_on_from_item_date"]);
+    }
+  });
+
+  it("metric period_start is checked the same way", () => {
+    const text = "Signups for the week of 12/14: 42.";
+    const r = checkDraft(
+      { kind: "metric", fields: { metric: "signups", stage: "acquisition", value: 42, period_start: "2026-12-07" }, quotes: ["Signups for the week of 12/14: 42."] },
+      0,
+      { ...opts, sourceText: text, origin: "paste" },
+    );
+    expect(r.ok && r.draft.kind === "metric" && r.draft.fields.period_start).toBe(ITEM_DATE);
+    expect(r.ok && r.draft.flags).toContain("period_start_not_in_source");
+  });
+
+  it("other origins are not date-checked here (their item date is the meeting's or email's own)", () => {
+    const r = checkDraft(interview({ held_on: "2026-01-06" }, q), 0, { ...chatOpts, origin: "granola" });
+    expect(r.ok && r.draft.kind === "interview" && r.draft.fields.held_on).toBe("2026-01-06");
   });
 });
 

@@ -193,6 +193,23 @@ describe("metric collisions", () => {
     expect((await admin.from("metric_points").select("value").eq("team_id", teamId)).data).toEqual([{ value: 50 }]);
   });
 
+  it("a collision found at confirm time comes back with the logged value, to show side by side at once", async () => {
+    // The draft had no collision when the inbox loaded; the founder typed 50 meanwhile.
+    const id = await draft(teamId, "metric", METRIC);
+    await typed(50);
+    await signIn(founder);
+    const r = await confirmDraftAction({ id, kind: "metric" });
+    expect(r).toMatchObject({ ok: false, collision: true, existing: { value: "50", label: "typed" } });
+
+    // Same in bulk, and when the founder edits the period into a collision.
+    const other = await draft(teamId, "metric", { ...METRIC, period_start: "2026-03-09" });
+    const bulk = await confirmSelectedAction({
+      items: [{ id: other, kind: "metric", fields: { metric: "signups", stage: "acquisition", value: "55", period_start: "2026-03-02" } }],
+    });
+    expect(bulk.items[0]).toMatchObject({ ok: false, collision: true, existing: { value: "50", label: "typed" } });
+    expect((await status(other))?.status).toBe("pending");
+  });
+
   it("replace is explicit and records provenance", async () => {
     await typed(50);
     const id = await draft(teamId, "metric", METRIC);
@@ -229,6 +246,18 @@ describe("bulk", () => {
     expect(r.message).toMatch(/1 of 3 handled/);
     expect(after).toHaveBeenCalledTimes(1);
     expect((await status(theirs))?.status).toBe("pending");
+  });
+
+  it("a malformed item fails on its own; the rest of the batch goes through", async () => {
+    const good = await draft(teamId, "interview", INTERVIEW);
+    await signIn(founder);
+    const r = await confirmSelectedAction({ items: [{ id: "not-a-uuid", kind: "interview" }, { id: good, kind: "interview" }, 42] });
+    expect(r.items.map((i) => [i.id, i.ok])).toEqual([
+      ["not-a-uuid", false],
+      [good, true],
+      ["item-2", false],
+    ]);
+    expect((await status(good))?.status).toBe("confirmed");
   });
 
   it("discard selected discards only the caller's pending drafts", async () => {

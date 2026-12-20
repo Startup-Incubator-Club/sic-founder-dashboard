@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { demoLlm } from "@/lib/agents/llm";
-import { INTAKE_CHAT_CAP_PER_TEAM_DAY, INTAKE_EXTRACT_CAP_PER_TEAM_DAY, INTAKE_MAX_CHAT_CHARS } from "@/lib/agents/limits";
+import type { z } from "zod";
+import type { LlmClient } from "@/lib/agents/llm";
+import {
+  INTAKE_CHAT_CAP_PER_TEAM_DAY,
+  INTAKE_EXTRACT_CAP_GLOBAL_DAY,
+  INTAKE_EXTRACT_CAP_PER_TEAM_DAY,
+  INTAKE_MAX_CHAT_CHARS,
+} from "@/lib/agents/limits";
 import { ctxFromClient, type Ctx } from "@/lib/data/ctx";
 import { neutralise } from "@/lib/intake/wrap";
 import { submitText } from "@/lib/intake/submit";
@@ -190,7 +197,7 @@ describe("submitText: length, dedupe and caps (no model call)", () => {
     expect(llm.calls).toBe(0);
     expect(await drafts()).toHaveLength(0);
     const log = await runs();
-    expect(log.at(-1)).toMatchObject({ status: "capped", error_code: "cap", extract_calls: 0 });
+    expect(log.at(-1)).toMatchObject({ status: "capped", error_code: "cap_team", extract_calls: 0, extract_reserved: 0 });
   });
 
   it("the per-team extract cap binds too (extracts used by other sources count)", async () => {
@@ -213,6 +220,103 @@ describe("submitText: length, dedupe and caps (no model call)", () => {
     await spend(Array.from({ length: INTAKE_CHAT_CAP_PER_TEAM_DAY - 1 }, () => ({})));
     await spend([{ status: "capped", extract_calls: 0 }, { status: "capped", extract_calls: 0 }]);
     expect((await submitText(ctx, demoLlm(), { origin: "chat", text: CALL })).outcome).toBe("drafted");
+  });
+});
+
+describe("submitText: the cap is hard (reserved in Postgres before the model call)", () => {
+  /** A model that takes a while, like a real one, and counts its calls. */
+  function slowLlm(ms = 300): LlmClient & { calls: number } {
+    const c = {
+      calls: 0,
+      async complete<T>(args: { schema: z.ZodType<T> }): Promise<T> {
+        c.calls += 1;
+        await new Promise((r) => setTimeout(r, ms));
+        return args.schema.parse({ drafts: [] });
+      },
+    };
+    return c;
+  }
+
+  it(`8 submissions at once never make more than ${INTAKE_CHAT_CAP_PER_TEAM_DAY} model calls`, async () => {
+    const llm = slowLlm();
+    const out = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => submitText(ctx, llm, { origin: "chat", text: `${CALL}\nNote number ${i}.` })),
+    );
+    expect(llm.calls).toBe(INTAKE_CHAT_CAP_PER_TEAM_DAY);
+    expect(out.filter((r) => r.outcome === "capped")).toHaveLength(8 - INTAKE_CHAT_CAP_PER_TEAM_DAY);
+    const log = await runs();
+    expect(log.filter((r) => r.status === "capped")).toHaveLength(8 - INTAKE_CHAT_CAP_PER_TEAM_DAY);
+    expect(log.filter((r) => r.extract_reserved === 1)).toHaveLength(INTAKE_CHAT_CAP_PER_TEAM_DAY);
+  });
+
+  it("the global ceiling covers chat too: other teams' usage can block it", async () => {
+    const more = await admin.from("teams").insert(["C", "D", "E"].map((n) => ({ name: n }))).select("id");
+    const others = [otherTeamId, ...(more.data ?? []).map((t) => t.id as string)];
+    await admin
+      .from("intake_runs")
+      .insert(others.map((t) => ({ team_id: t, source: "granola", status: "ok", extract_calls: INTAKE_EXTRACT_CAP_GLOBAL_DAY / 4 })));
+    const llm = fakeLlm([]);
+    const r = await submitText(ctx, llm, { origin: "chat", text: CALL });
+    expect(r.outcome).toBe("capped");
+    expect(llm.calls).toBe(0);
+    expect((await runs()).at(-1)).toMatchObject({ status: "capped", error_code: "cap_global" });
+  });
+
+  it("a model failure still uses the allowance: the call was made", async () => {
+    await submitText(ctx, fakeLlm([{ throw: "timeout" }]), { origin: "chat", text: CALL });
+    const { data } = await ctx.db.rpc("intake_usage_today", { p_team: teamId });
+    expect((data as { chat_submissions: number }[])[0].chat_submissions).toBe(1);
+  });
+
+  it("empty, too long and duplicate texts do not use the allowance", async () => {
+    await submitText(ctx, demoLlm(), { origin: "chat", text: CALL });
+    for (let i = 0; i < 6; i++) await submitText(ctx, fakeLlm([]), { origin: "chat", text: CALL });
+    await submitText(ctx, fakeLlm([]), { origin: "chat", text: " " });
+    await submitText(ctx, fakeLlm([]), { origin: "chat", text: "a".repeat(INTAKE_MAX_CHAT_CHARS + 1) });
+    const { data } = await ctx.db.rpc("intake_usage_today", { p_team: teamId });
+    expect((data as { chat_submissions: number; extract_calls: number }[])[0]).toMatchObject({ chat_submissions: 1, extract_calls: 1 });
+  });
+});
+
+describe("submitText: dates are never filled in silently", () => {
+  it("a date the model gives that is not in the text is blanked, the send date used, and the flag stored", async () => {
+    const text = "Talked to Dana yesterday. She spends 3 hours a week on invoices by hand.";
+    const llm = fakeLlm([
+      {
+        drafts: [
+          {
+            kind: "interview",
+            fields: { held_on: "2026-12-01", person: "Dana", notes: "Invoices by hand", assumption: null },
+            quotes: ["She spends 3 hours a week on invoices by hand."],
+          },
+        ],
+      },
+    ]);
+    const now = new Date("2026-12-20T18:00:00Z");
+    const r = await submitText(ctx, llm, { origin: "chat", text }, now);
+    expect(r.outcome).toBe("drafted");
+    const [d] = await drafts();
+    expect(d.proposed.held_on).toBe("2026-12-20");
+    expect(d.flags).toEqual(["held_on_not_in_source", "held_on_from_item_date"]);
+  });
+
+  it("a date written in the text (\"Dec 18\") is kept with no flag", async () => {
+    const text = "Talked to Dana on Dec 18. She spends 3 hours a week on invoices by hand.";
+    const llm = fakeLlm([
+      {
+        drafts: [
+          {
+            kind: "interview",
+            fields: { held_on: "2026-12-18", person: "Dana", notes: "Invoices by hand", assumption: null },
+            quotes: ["She spends 3 hours a week on invoices by hand."],
+          },
+        ],
+      },
+    ]);
+    await submitText(ctx, llm, { origin: "chat", text }, new Date("2026-12-20T18:00:00Z"));
+    const [d] = await drafts();
+    expect(d.proposed.held_on).toBe("2026-12-18");
+    expect(d.flags).toEqual([]);
   });
 });
 

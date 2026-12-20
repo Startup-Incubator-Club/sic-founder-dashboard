@@ -1,17 +1,15 @@
 /**
- * Today's intake budget for the signed-in founder's team (P1: chat box and paste-in).
+ * Today's intake budget for the signed-in founder's team, for DISPLAY ("3 left today").
  *
- * Counts come from intake_usage_today() (migration 0014) through usageToday(ctx): today's
- * Pacific-day sums of the team's sync log. Checked BEFORE any model call.
+ * The caps are not enforced here. They are enforced in Postgres by intake_reserve() (migration
+ * 0014), which every model call goes through first (reserveRun in ./drafts): it takes an advisory
+ * lock on the team and a global one, checks the per-team caps AND the global ceilings against what
+ * today's sync log already holds, and records the reservation before the call. So the caps are
+ * hard under concurrency, and chat and paste-in are under the global ceiling too.
  *
- * Global ceilings (INTAKE_*_CAP_GLOBAL_DAY) are NOT checked here: a founder's client cannot
- * read other teams' sync log (RLS), and intake_usage_today() is per team. The global ceiling
- * is enforced for the service-role sources (Granola, email: P3+), which run through the
- * pipeline with the service role. Chat and paste-in are bounded by the per-team caps times
- * the number of teams instead (design doc, "Caps").
- *
- * Like canRun in src/lib/agents/runner.ts, the check is soft under concurrency: two
- * submissions at the same moment can both pass. The per-team caps are small enough for that.
+ * Counts come from intake_usage_today() through usageToday(ctx): the same effective counts
+ * intake_reserve() uses for this team. The global ceiling is not shown: a founder cannot read
+ * other teams' usage, and a refusal for it comes back from reserveRun as "cap_global".
  */
 import type { Ctx } from "@/lib/data/ctx";
 import {

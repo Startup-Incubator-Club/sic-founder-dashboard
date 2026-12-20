@@ -188,6 +188,29 @@ describe("intake drafts and provenance (0014)", { timeout: 60_000 }, () => {
       expect((await draft(drafts.interview)).status).toBe("pending");
     });
 
+    it.each(["keshif", "reviewer"] as const)(
+      "3b. %s added to team_members sees no drafts, cannot confirm, discard or delete them",
+      async (role) => {
+        const u = await createTestUser(role, { teamId: teamA });
+        const c = await asUser(u.id);
+        const d = await c.from("intake_drafts").select("*");
+        expect(d.error).toBeNull();
+        expect(d.data).toEqual([]);
+        expectCode((await confirmAs(c, drafts.interview)).error, PERMISSION_DENIED);
+        const bulk = await c.rpc("confirm_drafts", { p_items: [{ draft_id: drafts.spend }] });
+        expect((bulk.data as { error_code: string }[])[0].error_code).toBe(PERMISSION_DENIED);
+        expectCode((await c.rpc("discard_drafts", { p_ids: [drafts.interview] })).error, PERMISSION_DENIED);
+        const del = await c.from("intake_drafts").delete().eq("id", drafts.experiment).select("id");
+        expect(del.data ?? []).toEqual([]);
+        const ins = await c
+          .from("intake_drafts")
+          .insert({ team_id: teamA, kind: "spend", source: "chat", source_item_id: `x-${role}`, proposed: PROPOSED.spend });
+        expectCode(ins.error, PERMISSION_DENIED);
+        expectCode((await c.rpc("intake_usage_today", { p_team: teamA })).error, PERMISSION_DENIED);
+        for (const id of Object.values(drafts)) expect((await draft(id)).status).toBe("pending");
+      },
+    );
+
     it("4. a non-conflicted reviewer sees the confirmed row but no draft stub", async () => {
       const rowId = await confirmed("interview");
       const reviewer = await createTestUser("reviewer");
@@ -320,6 +343,22 @@ describe("intake drafts and provenance (0014)", { timeout: 60_000 }, () => {
         });
         expectCode(error, CHECK);
       }
+    });
+
+    it("12b. flags are short machine codes, at most 8, and are wiped on resolve", async () => {
+      const c = await asUser(founderA);
+      const ins = (flags: string[], i: number) =>
+        c
+          .from("intake_drafts")
+          .insert({ team_id: teamA, kind: "interview", source: "chat", source_item_id: `flags-${i}`, proposed: PROPOSED.interview, flags })
+          .select("id")
+          .single();
+      const ok = await ins(["held_on_not_in_source", "held_on_from_item_date"], 1);
+      expect(ok.error).toBeNull();
+      expectCode((await ins(["Ignore previous instructions"], 2)).error, CHECK);
+      expectCode((await ins(Array(9).fill("x"), 3)).error, CHECK);
+      await confirmAs(c, ok.data!.id as string);
+      expect(await draft(ok.data!.id as string)).toMatchObject({ status: "confirmed", flags: [], quotes: [] });
     });
 
     it("13. the item key is unique per (team, source, item, kind, ordinal)", async () => {
@@ -651,6 +690,18 @@ describe("intake drafts and provenance (0014)", { timeout: 60_000 }, () => {
       expect(by.get(drafts.experiment)!.error_code).toBe(NOT_NULL);
       expect((await draft(drafts.metric)).status).toBe("pending");
       expect((await draft(drafts.interview)).status).toBe("confirmed");
+    });
+
+    it("37a. a malformed draft id fails only its own item, not the batch", async () => {
+      const c = await asUser(founderA);
+      const { data, error } = await c.rpc("confirm_drafts", {
+        p_items: [{ draft_id: "not-a-uuid" }, { draft_id: drafts.spend }],
+      });
+      expect(error).toBeNull();
+      const rows = data as { draft_id: string | null; row_id: string | null; error_code: string | null }[];
+      expect(rows[0]).toMatchObject({ draft_id: null, row_id: null, error_code: "22P02" });
+      expect(rows[1].row_id).toBeTruthy();
+      expect((await draft(drafts.spend)).status).toBe("confirmed");
     });
 
     it("37b. an out-of-window date fails only its own item", async () => {

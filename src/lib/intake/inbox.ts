@@ -23,6 +23,7 @@ import {
   type IntakeError,
   type Resolution,
 } from "./drafts";
+import { existingSourceLabel } from "./provenance";
 import { centsToDollarString, dollarsToCentsField, DRAFT_KINDS, type FieldErrors } from "./schemas";
 
 // ---------------------------------------------------------------------------
@@ -55,8 +56,9 @@ export const ConfirmInput = z.strictObject({
 });
 export type ConfirmInput = z.infer<typeof ConfirmInput>;
 
+/** Items are checked one by one (ConfirmInput), so one malformed item fails alone, not the batch. */
 export const ConfirmSelectedInput = z.strictObject({
-  items: z.array(ConfirmInput).min(1, "select at least one draft").max(CONFIRM_BATCH_MAX, `select at most ${CONFIRM_BATCH_MAX}`),
+  items: z.array(z.unknown()).min(1, "select at least one draft").max(CONFIRM_BATCH_MAX, `select at most ${CONFIRM_BATCH_MAX}`),
 });
 
 export const DiscardSelectedInput = z.strictObject({
@@ -116,6 +118,8 @@ export type ItemView = {
   fieldErrors?: Record<string, string>;
   /** A metric value was logged meanwhile: show both values. */
   collision?: boolean;
+  /** With collision: the value already logged, read back at confirm time, to show beside the draft's. */
+  existing?: { value: string; label: string } | null;
   /** The card is done (confirmed, kept, discarded or already handled). */
   resolved?: boolean;
   /** An evidence row was written or replaced (not "kept your logged value"). */
@@ -174,6 +178,28 @@ export function errorView(id: string, e: IntakeError): ItemView {
   }
 }
 
+/**
+ * A collision found at confirm time (a value typed after the inbox loaded, or the founder edited the
+ * metric, stage or period into one): read the existing point through ctx.db (RLS: own team only) so
+ * the card shows both values side by side right away, with "Keep logged value" preselected.
+ */
+async function withExisting(ctx: Ctx, view: ItemView, e: IntakeError): Promise<ItemView> {
+  if (e.code !== "collision" || !e.existingId || !z.uuid().safeParse(e.existingId).success) return view;
+  const { data } = await ctx.db
+    .from("metric_points")
+    .select("value, source, import_source")
+    .eq("id", e.existingId)
+    .maybeSingle();
+  if (!data) return view;
+  return {
+    ...view,
+    existing: {
+      value: String(Number(data.value)),
+      label: existingSourceLabel(data.source as string, (data.import_source as IntakeSource | null) ?? null),
+    },
+  };
+}
+
 type Guard = { ok: true } | { ok: false; message: string };
 
 async function guard(ctx: Ctx): Promise<Guard> {
@@ -223,7 +249,7 @@ export async function confirmOne(ctx: Ctx, raw: unknown): Promise<ItemView> {
   const it = toItem(parsed.data);
   if (!it.ok) return { ...it.view, confirmed: false };
   const r = await confirmDraft(ctx, id, it.item.fields, it.item.resolution);
-  if (!r.ok) return { ...errorView(id, r.error), confirmed: false };
+  if (!r.ok) return { ...(await withExisting(ctx, errorView(id, r.error), r.error)), confirmed: false };
   const back = (await readBack(ctx, [id])).get(id);
   return {
     id,
@@ -242,7 +268,19 @@ export async function confirmSelected(ctx: Ctx, raw: unknown): Promise<BulkView 
 
   const views = new Map<string, ItemView>();
   const send: ConfirmItem[] = [];
-  for (const input of parsed.data.items) {
+  const order: string[] = [];
+  for (const [i, raw] of parsed.data.items.entries()) {
+    const one = ConfirmInput.safeParse(raw);
+    if (!one.success) {
+      // A malformed item fails on its own; the rest still go through.
+      const rawId = (raw as { id?: unknown } | null)?.id;
+      const key = typeof rawId === "string" && rawId.length <= 100 ? rawId : `item-${i}`;
+      if (!views.has(key)) views.set(key, { id: key, ok: false, message: zodMessage(one.error) });
+      order.push(key);
+      continue;
+    }
+    const input = one.data;
+    order.push(input.id);
     if (views.has(input.id) || send.some((s) => s.id === input.id)) continue;
     const it = toItem(input);
     if (it.ok) send.push(it.item);
@@ -256,7 +294,7 @@ export async function confirmSelected(ctx: Ctx, raw: unknown): Promise<BulkView 
     const back = await readBack(ctx, r.results.filter((x) => x.ok).map((x) => x.id));
     for (const res of r.results) {
       if (!res.ok) {
-        views.set(res.id, errorView(res.id, res.error));
+        views.set(res.id, await withExisting(ctx, errorView(res.id, res.error), res.error));
         continue;
       }
       const b = back.get(res.id);
@@ -269,7 +307,7 @@ export async function confirmSelected(ctx: Ctx, raw: unknown): Promise<BulkView 
       });
     }
   }
-  const items = parsed.data.items.map((i) => views.get(i.id)!).filter((v, i, a) => a.findIndex((x) => x.id === v.id) === i);
+  const items = [...new Set(order)].map((id) => views.get(id)!).filter(Boolean);
   const done = items.filter((v) => v.ok).length;
   const failed = items.length - done;
   const confirmed = items.filter((v) => v.confirmed).length;

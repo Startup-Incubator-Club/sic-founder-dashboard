@@ -68,3 +68,52 @@ export function valueInText(value: number, text: string): boolean {
 export function centsInText(cents: number, text: string): boolean {
   return numbersIn(text).some((n) => n >= 0 && Math.round(n * 100) === cents && same(n * 100, cents));
 }
+
+const MONTHS = [
+  ["january", "jan"],
+  ["february", "feb"],
+  ["march", "mar"],
+  ["april", "apr"],
+  ["may", "may"],
+  ["june", "jun"],
+  ["july", "jul"],
+  ["august", "aug"],
+  ["september", "sept", "sep"],
+  ["october", "oct"],
+  ["november", "nov"],
+  ["december", "dec"],
+] as const;
+
+/**
+ * True when the calendar date `iso` (YYYY-MM-DD) is written in `text` in a form a person would
+ * recognise: "2026-01-05", "Jan 5", "Jan. 5th", "January 5, 2026", "5 January", "the 5th of January",
+ * "1/5", "01/05/26", "1/5/2026". A year, when written next to the date, must be the right one. The
+ * model is never trusted to have read a date honestly: one it gives that is not written in the text
+ * is blanked (extract.ts, settleDate).
+ */
+export function dateInText(iso: string, text: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return false;
+  const [year, month, day] = [m[1], Number(m[2]), Number(m[3])];
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const hay = text.normalize("NFC").toLowerCase();
+  if (hay.includes(iso)) return true;
+
+  const yearOk = (y: string | undefined) => y === undefined || y === year || (y.length === 2 && y === year.slice(2));
+  const D = `0?${day}`;
+  const M = `0?${month}`;
+  const names = MONTHS[month - 1].join("|");
+  const suffix = "(?:st|nd|rd|th)?";
+  // A year right after the date is captured (and must match); a date is never read as "no year"
+  // by skipping a year that is there.
+  const year4 = "(?:,?\\s+(\\d{4})(?!\\d)|(?!,?\\s+\\d{4}(?!\\d)))";
+  const patterns = [
+    // 1/5, 01/05, 1/5/26, 1/5/2026 (US order). Not part of a longer number or a different year.
+    new RegExp(`(?<![\\d/])${M}/${D}(?:/(\\d{4}|\\d{2}))?(?![\\d/])`, "g"),
+    // Jan 5, Jan. 5th, January 5, 2026
+    new RegExp(`\\b(?:${names})\\.?\\s+${D}${suffix}(?!\\d)${year4}`, "g"),
+    // 5 Jan, 5th January, the 5th of January 2026
+    new RegExp(`(?<!\\d)${D}${suffix}\\s+(?:of\\s+)?(?:${names})\\b\\.?${year4}`, "g"),
+  ];
+  return patterns.some((re) => [...hay.matchAll(re)].some((x) => yearOk(x[1])));
+}

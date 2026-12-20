@@ -32,6 +32,7 @@ const pending = (n: number, over: Partial<PendingDraft>): PendingDraft => ({
   source: "chat",
   ordinal: 0,
   quotes: ["She spends 3 hours a week on invoices"],
+  flags: [],
   created_at: "2026-12-20T17:41:00Z",
   proposed: { held_on: "2026-12-18", person: "Dana", notes: "Invoices by hand", quotes: null, assumption: null },
   existing: null,
@@ -92,10 +93,11 @@ describe("inbox list", () => {
     expect(use.checked).toBe(false);
   });
 
-  it("Confirm on a collision sends keep_existing unless the founder picks Use draft value", async () => {
+  it("the collision card's button says Keep logged value while keep is chosen, and Confirm for Use draft value", async () => {
     vi.mocked(confirmDraftAction).mockResolvedValue({ id: ID(2), ok: true, resolved: true, message: "Kept your logged value. The draft was set aside." });
     render(<InboxList drafts={[views[1]]} />);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm" })));
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Keep logged value" })));
     expect(vi.mocked(confirmDraftAction).mock.calls[0][0]).toMatchObject({ id: ID(2), kind: "metric", resolution: "keep_existing" });
     expect(screen.getByText("Kept your logged value. The draft was set aside.")).toBeTruthy();
 
@@ -105,6 +107,42 @@ describe("inbox list", () => {
     fireEvent.click(screen.getByLabelText("Use draft value"));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm" })));
     expect(vi.mocked(confirmDraftAction).mock.calls[0][0]).toMatchObject({ resolution: "replace" });
+  });
+
+  it("a collision found at confirm time shows both values at once, with Keep logged value preselected", async () => {
+    const fresh = toDraftView(
+      pending(9, { kind: "metric", proposed: { metric: "signups", stage: "acquisition", value: 55, period_start: "2026-12-14" } }),
+    );
+    expect(fresh.existing).toBeNull();
+    vi.mocked(confirmDraftAction).mockResolvedValue({
+      id: ID(9),
+      ok: false,
+      collision: true,
+      existing: { value: "50", label: "typed" },
+      message: "A value for this metric, stage and period is already logged. Choose which one to keep, then confirm.",
+    });
+    render(<InboxList drafts={[fresh]} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm" })));
+    expect(screen.getByText("Already logged: 50 (typed)")).toBeTruthy();
+    expect(screen.getByText("Draft: 55 (chat box)")).toBeTruthy();
+    expect(screen.queryByText(/reload the inbox/)).toBeNull();
+    expect((screen.getByLabelText("Keep logged value") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Keep logged value" })).toBeTruthy();
+  });
+
+  it("a date filled in by code is never silent: the card says so", () => {
+    const flagged = toDraftView(pending(10, { flags: ["held_on_not_in_source", "held_on_from_item_date"] }));
+    render(<InboxList drafts={[flagged, toDraftView(pending(11, {}))]} />);
+    expect(screen.getAllByText("Date filled in from when you sent this — check it.")).toHaveLength(1);
+    const granola = toDraftView(pending(12, { source: "granola", flags: ["held_on_from_item_date"] }));
+    expect(granola.warnings).toEqual(["Date filled in from the item's own date — check it."]);
+    expect(toDraftView(pending(13, { flags: ["held_on_missing"] })).warnings[0]).toMatch(/left blank/);
+  });
+
+  it("the quotes caption says they are normalised, not word for word", () => {
+    render(<InboxList drafts={[views[0]]} />);
+    expect(screen.getByText("Quoted from the source (spacing and quote marks normalised)")).toBeTruthy();
+    expect(screen.queryByText(/Word for word/)).toBeNull();
   });
 
   it("sends the edited fields, and shows field errors on the card", async () => {
@@ -172,7 +210,32 @@ describe("inbox list", () => {
   });
 });
 
+const runBase = (): IntakeRunRow => ({
+  id: "r",
+  team_id: "t",
+  source: "chat",
+  started_at: "2026-12-20T17:41:00Z",
+  finished_at: null,
+  status: "ok",
+  items_read: 1,
+  drafts_made: 0,
+  dropped: 0,
+  sort_reserved: 0,
+  extract_reserved: 1,
+  sort_calls: 0,
+  extract_calls: 1,
+  error_code: null,
+});
+
 describe("recent runs (sync log) lines", () => {
+  it("a reserved run is Running, and after 10 minutes without a finish, Did not finish", () => {
+    const started = "2026-12-20T17:41:00Z";
+    const at = (min: number) => new Date(Date.parse(started) + min * 60_000);
+    const r = { ...runBase(), status: "running" as const, drafts_made: 0, started_at: started };
+    expect(toRunView(r, at(2)).status).toBe("Running");
+    expect(toRunView(r, at(11)).status).toBe("Did not finish");
+  });
+
   const run = (over: Partial<IntakeRunRow>): IntakeRunRow => ({
     id: "r",
     team_id: "t",
@@ -183,6 +246,8 @@ describe("recent runs (sync log) lines", () => {
     items_read: 1,
     drafts_made: 2,
     dropped: 1,
+    sort_reserved: 0,
+    extract_reserved: 1,
     sort_calls: 0,
     extract_calls: 1,
     error_code: null,
@@ -206,6 +271,8 @@ describe("recent runs (sync log) lines", () => {
       status: "Over today's limit",
       note: "over today's limit; resets at midnight Pacific",
     });
+    expect(toRunView(run({ status: "capped", drafts_made: 0, error_code: "cap_team" })).note).toMatch(/your team's limit/);
+    expect(toRunView(run({ status: "capped", drafts_made: 0, error_code: "cap_global" })).note).toMatch(/hub's limit/);
     expect(toRunView(run({ status: "error", drafts_made: 0, error_code: "llm_timeout", source: "paste" }))).toMatchObject({
       status: "Failed",
       source: "Paste-in",

@@ -135,6 +135,8 @@ export type DraftRow = {
   source_hash: string | null;
   proposed: Record<string, unknown> | null;
   quotes: string[];
+  /** Machine codes for what code changed (held_on_from_item_date, ...); empty once resolved. */
+  flags: string[];
   status: DraftStatus;
   outcome: DraftOutcome | null;
   confirmed_row_id: string | null;
@@ -145,7 +147,7 @@ export type DraftRow = {
   resolved_at: string | null;
 };
 
-export type IntakeRunStatus = "ok" | "error" | "capped" | "skipped";
+export type IntakeRunStatus = "running" | "ok" | "error" | "capped" | "skipped";
 
 /** An intake_runs row: the sync log (D10). Counts and a short error code only. */
 export type IntakeRunRow = {
@@ -158,6 +160,10 @@ export type IntakeRunRow = {
   items_read: number;
   drafts_made: number;
   dropped: number;
+  /** Calls reserved by intake_reserve() before any model call. */
+  sort_reserved: number;
+  extract_reserved: number;
+  /** Calls actually made, reported by intake_finish_run(). */
   sort_calls: number;
   extract_calls: number;
   error_code: string | null;

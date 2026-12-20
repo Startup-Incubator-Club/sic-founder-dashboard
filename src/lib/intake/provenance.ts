@@ -67,3 +67,11 @@ export function originSummary(rows: Provenance[]): string {
   if (c.changed > 0) parts.push(`${c.changed} changed after confirming`);
   return `${c.total} (${parts.join(", ")})`;
 }
+
+/** How an existing metric point was logged, for "Already logged: 50 (typed)". */
+export function existingSourceLabel(source: string, importSource: IntakeSource | null): string {
+  if (importSource) return provenanceShort({ import_source: importSource }).toLowerCase();
+  if (source === "typed") return "typed";
+  if (source === "csv") return "CSV upload";
+  return source.replace(/^integration:/, "");
+}

@@ -19,7 +19,7 @@ export default async function InboxPage() {
   const [drafts, runs] = await Promise.all([listPendingDrafts(ctx), listRuns(ctx, 10)]);
   const chatOn = chatModeOrOff() !== "off";
   const views = drafts.map(toDraftView);
-  const recent = runs.map(toRunView);
+  const recent = runs.map((r) => toRunView(r));
 
   return (
     <main>

@@ -73,6 +73,7 @@ button.secondary { background: #fff; color: #0b57d0; border: 1px solid #0b57d0; 
 .compare p { margin: 0; padding: 8px; background: #fff; border: 1px solid #ddd; border-radius: 6px; font-weight: 600; }
 .collision .radio { display: flex; min-height: 44px; }
 .collision .radio input { width: 22px; height: 22px; }
+.draft-warnings { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
 .runs { list-style: none; padding: 0; margin: 0; }
 .runs li { display: flex; flex-direction: column; padding: 8px 0; border-bottom: 1px solid #eee; font-size: 0.9rem; }
 .run-when { color: #555; font-size: 0.85rem; }

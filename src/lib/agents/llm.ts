@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
+import { INTAKE_MODEL_QUOTE_MAX_CHARS } from "./limits";
 import { MODELS } from "./models";
 import { CITE_TABLES, type CardBody, type SprintPrep } from "./schemas";
 
@@ -207,7 +208,8 @@ const intakeExtractProducer: Producer = (user) => {
   const lines = intakeSource(user)
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l.length >= 8 && l.length <= 300);
+    // Quotable lines only: the extract schema takes quotes of at most INTAKE_MODEL_QUOTE_MAX_CHARS.
+    .filter((l) => l.length >= 8 && l.length <= INTAKE_MODEL_QUOTE_MAX_CHARS);
   const NUM = /\$?\d{1,3}(?:,\d{3})+(?:\.\d+)?|\$?\d+(?:\.\d+)?/;
   const withNumber = (dollar: boolean) => {
     for (const line of lines) {

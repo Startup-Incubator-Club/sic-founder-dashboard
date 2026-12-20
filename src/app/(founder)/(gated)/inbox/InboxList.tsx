@@ -208,6 +208,9 @@ function DraftCard(props: {
   const errors = result?.fieldErrors ?? {};
   const fid = (k: string) => `${d.id}-${k}`;
   const showCollision = d.kind === "metric" && (d.existing != null || result?.collision === true);
+  // Loaded with the page, or read back when confirm found a value logged meanwhile.
+  const existing = d.existing ?? result?.existing ?? null;
+  const keeping = showCollision && props.resolution === "keep_existing";
 
   if (result?.resolved) {
     return (
@@ -237,7 +240,7 @@ function DraftCard(props: {
         <fieldset className="collision">
           <legend>This metric already has a value for that period</legend>
           <div className="compare">
-            <p>{d.existing ? `Already logged: ${d.existing.value} (${d.existing.label})` : "Already logged: reload the inbox to see it"}</p>
+            <p>{existing ? `Already logged: ${existing.value} (${existing.label})` : "Already logged: reload the inbox to see it"}</p>
             <p>{`Draft: ${form.value ?? ""} (${d.sourceLabel.toLowerCase()})`}</p>
           </div>
           <label className="radio">
@@ -261,6 +264,16 @@ function DraftCard(props: {
             Use draft value
           </label>
         </fieldset>
+      )}
+
+      {d.warnings.length > 0 && (
+        <ul className="draft-warnings" aria-label="Check before confirming">
+          {d.warnings.map((w) => (
+            <li key={w} className="notice">
+              {w}
+            </li>
+          ))}
+        </ul>
       )}
 
       <div className="form">
@@ -296,7 +309,7 @@ function DraftCard(props: {
 
       {d.quotes.length > 0 && (
         <figure className="quotes">
-          <figcaption>Word for word from your text</figcaption>
+          <figcaption>Quoted from the source (spacing and quote marks normalised)</figcaption>
           {d.quotes.map((q, i) => (
             <blockquote key={i}>{q}</blockquote>
           ))}
@@ -311,7 +324,7 @@ function DraftCard(props: {
 
       <div className="actions">
         <button type="button" onClick={props.onConfirm} disabled={props.pending}>
-          Confirm
+          {keeping ? "Keep logged value" : "Confirm"}
         </button>
         <button type="button" className="secondary" onClick={props.onDiscard} disabled={props.pending}>
           Discard

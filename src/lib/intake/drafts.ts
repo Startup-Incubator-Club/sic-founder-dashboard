@@ -28,11 +28,22 @@
  *   discardDrafts(ctx, ids): Promise<Result<{ discarded: number }>>
  *     Pending drafts of the caller's team only; others are ignored (count says how many).
  *
- *   recordRun(ctx, run: NewRun): Promise<Result<{ id: string }>>
- *     A sync log line for a chat or paste-in run (RLS refuses other sources).
+ *   reserveRun(ctx, source, calls): Promise<Reservation>
+ *     The HARD cap (intake_reserve in 0014). Call it BEFORE any model call: it either opens a
+ *     'running' sync log line with the calls reserved, or refuses ("cap_team" / "cap_global",
+ *     and the database logs a 'capped' line itself). Concurrent callers queue on a lock in
+ *     Postgres, so they can never exceed the cap together. A reservation of 0 calls always
+ *     succeeds: it opens a log line for a run that makes no call.
+ *
+ *   finishRun(ctx, runId, outcome): Promise<Result<{}>>
+ *     Fills in a reserved run's outcome (intake_finish_run), once. If it never runs, the
+ *     reservation still counts.
+ *
+ *   logSkipped(ctx, source, errorCode): a run that made no model call (empty, too long,
+ *     duplicate): reserveRun with 0 calls, then finishRun as 'skipped'.
  *
  *   listRuns(ctx, limit?): Promise<IntakeRunRow[]>      newest first, for the sync log.
- *   usageToday(ctx): Promise<Usage>                     today's (Pacific) counts for caps.
+ *   usageToday(ctx): Promise<Usage>                     today's (Pacific) counts, for display.
  *
  * Errors (IntakeError): not_found (no such draft, or not yours: the same answer, 42501),
  * already_resolved (55000), collision (23505, with the existing row id), invalid (field
@@ -65,7 +76,7 @@ export type ExistingMetric = {
 
 export type PendingDraft = Pick<
   DraftRow,
-  "id" | "kind" | "source" | "ordinal" | "quotes" | "created_at"
+  "id" | "kind" | "source" | "ordinal" | "quotes" | "flags" | "created_at"
 > & {
   proposed: Record<string, unknown>;
   /** Metric drafts only: the value already logged for the same metric, stage and period. */
@@ -82,6 +93,8 @@ export type NewDraft = {
   sourceHash?: string | null;
   proposed: Record<string, unknown>;
   quotes?: string[];
+  /** Machine codes for what code changed (held_on_from_item_date, ...), shown on the card. */
+  flags?: string[];
 };
 
 export type ConfirmOutcome = "created" | "replaced_existing" | "kept_existing";
@@ -92,11 +105,9 @@ export type ConfirmItemResult = { id: string } & (
   | { ok: false; error: IntakeError }
 );
 
-export type NewRun = {
-  source: "chat" | "paste";
-  status: IntakeRunStatus;
-  startedAt?: string;
-  finishedAt?: string | null;
+/** What a finished run reports. Calls may not exceed what was reserved. */
+export type RunOutcome = {
+  status: Exclude<IntakeRunStatus, "running" | "capped">;
   itemsRead?: number;
   draftsMade?: number;
   dropped?: number;
@@ -105,6 +116,13 @@ export type NewRun = {
   /** Short machine code, [a-z0-9_]{1,40}. Never source text. */
   errorCode?: string | null;
 };
+
+export type CapRefusal = "cap_team" | "cap_global";
+
+export type Reservation =
+  | { ok: true; runId: string }
+  | { ok: false; refused: CapRefusal }
+  | { ok: false; error: IntakeError };
 
 export type Usage = { sortCalls: number; extractCalls: number; chatSubmissions: number };
 
@@ -153,7 +171,7 @@ export async function listPendingDrafts(ctx: Ctx): Promise<PendingDraft[]> {
   if (!team) return [];
   const { data, error } = await ctx.db
     .from("intake_drafts")
-    .select("id, kind, source, ordinal, quotes, created_at, proposed")
+    .select("id, kind, source, ordinal, quotes, flags, created_at, proposed")
     .eq("team_id", team)
     .eq("status", "pending")
     .order("created_at", { ascending: true })
@@ -220,6 +238,7 @@ export async function insertDrafts(ctx: Ctx, drafts: NewDraft[]): Promise<Result
         source_hash: d.sourceHash ?? null,
         proposed: d.proposed,
         quotes: d.quotes ?? [],
+        flags: d.flags ?? [],
       })),
     )
     .select("id");
@@ -283,18 +302,21 @@ export async function confirmDrafts(ctx: Ctx, items: ConfirmItem[]): Promise<Res
   if (send.length > 0) {
     const { data, error } = await ctx.db.rpc("confirm_drafts", { p_items: send });
     if (error) return { ok: false, error: mapPgError(error) };
-    for (const r of (data ?? []) as {
-      draft_id: string;
+    // confirm_drafts returns one row per item, in order (draft_id is null for a malformed id).
+    const rows = (data ?? []) as {
+      draft_id: string | null;
       row_id: string | null;
       error_code: string | null;
       error_message: string | null;
       error_detail: string | null;
-    }[]) {
+    }[];
+    for (const [i, r] of rows.entries()) {
+      const sentId = send[i]?.draft_id ?? r.draft_id ?? "";
       results.set(
-        r.draft_id,
+        sentId,
         r.error_code
           ? {
-              id: r.draft_id,
+              id: sentId,
               ok: false,
               error: mapPgError({
                 code: r.error_code,
@@ -302,11 +324,16 @@ export async function confirmDrafts(ctx: Ctx, items: ConfirmItem[]): Promise<Res
                 details: r.error_detail,
               }),
             }
-          : { id: r.draft_id, ok: true, rowId: r.row_id as string },
+          : { id: sentId, ok: true, rowId: r.row_id as string },
       );
     }
   }
-  return { ok: true, results: items.map((it) => results.get(it.id)!) };
+  return {
+    ok: true,
+    results: items.map(
+      (it) => results.get(it.id) ?? { id: it.id, ok: false, error: { code: "failed", message: "no result for this draft" } },
+    ),
+  };
 }
 
 export async function discardDrafts(ctx: Ctx, ids: string[]): Promise<Result<{ discarded: number }>> {
@@ -317,28 +344,46 @@ export async function discardDrafts(ctx: Ctx, ids: string[]): Promise<Result<{ d
   return { ok: true, discarded: Number(data ?? 0) };
 }
 
-export async function recordRun(ctx: Ctx, run: NewRun): Promise<Result<{ id: string }>> {
+export async function reserveRun(
+  ctx: Ctx,
+  source: "chat" | "paste",
+  calls: { sort?: number; extract?: number },
+): Promise<Reservation> {
   const team = await ownTeam(ctx);
   if (!team) return { ok: false, error: { code: "forbidden" } };
-  const { data, error } = await ctx.db
-    .from("intake_runs")
-    .insert({
-      team_id: team,
-      source: run.source,
-      status: run.status,
-      ...(run.startedAt ? { started_at: run.startedAt } : {}),
-      finished_at: run.finishedAt ?? null,
-      items_read: run.itemsRead ?? 0,
-      drafts_made: run.draftsMade ?? 0,
-      dropped: run.dropped ?? 0,
-      sort_calls: run.sortCalls ?? 0,
-      extract_calls: run.extractCalls ?? 0,
-      error_code: run.errorCode ?? null,
-    })
-    .select("id")
-    .single();
+  const { data, error } = await ctx.db.rpc("intake_reserve", {
+    p_team: team,
+    p_source: source,
+    p_sort: calls.sort ?? 0,
+    p_extract: calls.extract ?? 0,
+  });
   if (error) return { ok: false, error: error.code === "42501" ? { code: "forbidden" } : mapPgError(error) };
-  return { ok: true, id: data.id as string };
+  const row = (Array.isArray(data) ? data[0] : data) as { run_id: string | null; refusal: string | null } | undefined;
+  if (row?.refusal === "cap_team" || row?.refusal === "cap_global") return { ok: false, refused: row.refusal };
+  if (!row?.run_id) return { ok: false, error: { code: "failed", message: "no reservation returned" } };
+  return { ok: true, runId: row.run_id };
+}
+
+export async function finishRun(ctx: Ctx, runId: string, outcome: RunOutcome): Promise<Result<object>> {
+  const { error } = await ctx.db.rpc("intake_finish_run", {
+    p_run: runId,
+    p_status: outcome.status,
+    p_items_read: outcome.itemsRead ?? 1,
+    p_drafts_made: outcome.draftsMade ?? 0,
+    p_dropped: outcome.dropped ?? 0,
+    p_sort_calls: outcome.sortCalls ?? 0,
+    p_extract_calls: outcome.extractCalls ?? 0,
+    p_error_code: outcome.errorCode ?? null,
+  });
+  if (error) return { ok: false, error: error.code === "42501" ? { code: "forbidden" } : mapPgError(error) };
+  return { ok: true };
+}
+
+/** A sync log line for a run that made no model call (empty, too long, duplicate). */
+export async function logSkipped(ctx: Ctx, source: "chat" | "paste", errorCode: string): Promise<Result<object>> {
+  const r = await reserveRun(ctx, source, {});
+  if (!r.ok) return { ok: false, error: "error" in r ? r.error : { code: "failed", message: r.refused } };
+  return finishRun(ctx, r.runId, { status: "skipped", errorCode });
 }
 
 export async function listRuns(ctx: Ctx, limit = 20): Promise<IntakeRunRow[]> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centsInText, missingQuotes, numbersIn, quoteFound, valueInText } from "@/lib/intake/quotes";
+import { centsInText, dateInText, missingQuotes, numbersIn, quoteFound, valueInText } from "@/lib/intake/quotes";
 import { neutralise } from "@/lib/intake/wrap";
 
 const SOURCE = `Call with Dana (ops lead at Acme), notes:
@@ -69,5 +69,29 @@ describe("number checks", () => {
     expect(centsInText(1251, SOURCE)).toBe(false);
     expect(centsInText(1250, "paid $12.5 for it")).toBe(true);
     expect(centsInText(500, "refund of -5")).toBe(false);
+  });
+});
+
+describe("dateInText", () => {
+  it.each([
+    ["2026-01-05", "met on 2026-01-05", true],
+    ["2026-01-05", "met Jan 5", true],
+    ["2026-01-05", "met Jan. 5th with Dana", true],
+    ["2026-01-05", "January 5th, 2026", true],
+    ["2026-01-05", "on 5 January", true],
+    ["2026-01-05", "the 5th of January", true],
+    ["2026-01-05", "on 1/5", true],
+    ["2026-01-05", "on 01/05/26", true],
+    ["2026-09-03", "Sept 3", true],
+    ["2026-12-18", "Talked to Dana on Dec 18, 10 people came", true],
+    ["2026-01-05", "January 5, 2025", false],
+    ["2026-01-05", "on 1/5/2025", false],
+    ["2026-01-05", "on 1/15", false],
+    ["2026-01-05", "11/5", false],
+    ["2026-01-05", "Jan 15", false],
+    ["2026-01-05", "yesterday", false],
+    ["not a date", "not a date", false],
+  ] as const)("%s in %j: %s", (iso, text, expected) => {
+    expect(dateInText(iso, text)).toBe(expected);
   });
 });

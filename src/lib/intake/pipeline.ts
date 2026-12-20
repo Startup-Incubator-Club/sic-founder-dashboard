@@ -88,7 +88,7 @@ export async function runExtraction(input: RunExtractionInput): Promise<RunExtra
 
   // The schema already caps the reply at INTAKE_MAX_DRAFTS_PER_ITEM; the slice keeps that true for any client.
   for (const [ordinal, d] of modelDrafts.slice(0, INTAKE_MAX_DRAFTS_PER_ITEM).entries()) {
-    const r = checkDraft(d, ordinal, { sourceText: text, kinds, itemDate, now });
+    const r = checkDraft(d, ordinal, { sourceText: text, kinds, itemDate, now, origin });
     if (r.ok) base.drafts.push(r.draft);
     else base.dropped.push(r.dropped);
   }

@@ -112,6 +112,18 @@ as $$
     and not exists (select 1 from unnest(q) x where x is null or length(x) not between 1 and 300)
 $$;
 
+-- At most 8 flags, each a short machine code: what code changed on a draft, for the inbox to
+-- show ("held_on_from_item_date", "period_start_not_in_source"). Never source text.
+create function intake_flags_ok(f text[]) returns boolean
+language sql
+immutable
+set search_path = public
+as $$
+  select f is not null
+    and coalesce(cardinality(f), 0) <= 8
+    and not exists (select 1 from unnest(f) x where x is null or x !~ '^[a-z_]{1,60}$')
+$$;
+
 -- ---------------------------------------------------------------------------
 -- intake_drafts
 -- ---------------------------------------------------------------------------
@@ -135,6 +147,10 @@ create table intake_drafts (
   proposed jsonb,
   -- Short verbatim excerpts shown in the inbox; wiped once resolved.
   quotes text[] not null default '{}',
+  -- What code changed on the draft, shown on the inbox card so nothing is filled in silently:
+  -- e.g. held_on_from_item_date (no date in the text, so the day it was sent was used).
+  -- Machine codes only; wiped once resolved.
+  flags text[] not null default '{}',
   status text not null default 'pending' check (status in ('pending', 'confirmed', 'discarded')),
   -- How it was resolved. created/replaced_existing = confirmed; discarded/kept_existing = discarded.
   outcome text check (outcome in ('created', 'replaced_existing', 'kept_existing', 'discarded')),
@@ -152,6 +168,7 @@ create table intake_drafts (
   constraint intake_drafts_item_key unique (team_id, source, source_item_id, kind, ordinal),
   constraint intake_drafts_fields_shape check (proposed is null or intake_fields_ok(kind, proposed)),
   constraint intake_drafts_quotes_ok check (intake_quotes_ok(quotes)),
+  constraint intake_drafts_flags_ok check (intake_flags_ok(flags)),
   constraint intake_drafts_pending_has_fields check ((status = 'pending') = (proposed is not null)),
   constraint intake_drafts_resolution check (
     (status = 'pending' and outcome is null and resolved_at is null and confirmed_row_id is null)
@@ -160,7 +177,7 @@ create table intake_drafts (
     or (status = 'discarded' and outcome in ('discarded', 'kept_existing')
         and resolved_at is not null and confirmed_row_id is null)
   ),
-  constraint intake_drafts_resolved_wiped check (status = 'pending' or cardinality(quotes) = 0),
+  constraint intake_drafts_resolved_wiped check (status = 'pending' or (cardinality(quotes) = 0 and cardinality(flags) = 0)),
   constraint intake_drafts_replaced_value check (replaced_value is null or outcome = 'replaced_existing')
 );
 
@@ -455,6 +472,12 @@ begin
         where m.team_id = d.team_id and m.metric = intake_txt(f, 'metric')
           and m.stage = (f ->> 'stage')::metric_stage and m.period_start = v_date
         for update;
+      if existing_id is null then
+        -- The colliding row was deleted between the insert and this read: nothing to keep or
+        -- replace. Ask the founder to try again rather than failing a check constraint.
+        raise exception 'the logged value changed while you were confirming; try again'
+          using errcode = '40001';
+      end if;
       if p_resolution is null then
         raise exception 'a value for this metric, stage and period already exists'
           using errcode = '23505', detail = existing_id::text;
@@ -486,6 +509,7 @@ begin
         replaced_value = case when v_outcome = 'replaced_existing' then v_replaced end,
         proposed = null,
         quotes = '{}',
+        flags = '{}',
         resolved_by = auth.uid(),
         resolved_at = now()
     where id = d.id;
@@ -511,12 +535,14 @@ begin
     raise exception 'send an array of at most 50 drafts' using errcode = '22023';
   end if;
   for it in select value from jsonb_array_elements(p_items) loop
-    draft_id := (it ->> 'draft_id')::uuid;
+    draft_id := null;
     row_id := null;
     error_code := null;
     error_message := null;
     error_detail := null;
     begin
+      -- The cast is inside the block: a malformed id fails that item only (22P02), not the batch.
+      draft_id := (it ->> 'draft_id')::uuid;
       row_id := public.confirm_draft(
         draft_id,
         case when jsonb_typeof(it -> 'fields') = 'object' then it -> 'fields' end,
@@ -552,6 +578,7 @@ begin
         outcome = 'discarded',
         proposed = null,
         quotes = '{}',
+        flags = '{}',
         resolved_by = auth.uid(),
         resolved_at = now()
     where d.id = any (p_ids)
@@ -566,6 +593,7 @@ revoke execute on function intake_allowed_keys(text) from public, anon;
 revoke execute on function intake_fields_ok(text, jsonb) from public, anon;
 revoke execute on function intake_canonical(text, jsonb) from public, anon;
 revoke execute on function intake_quotes_ok(text[]) from public, anon;
+revoke execute on function intake_flags_ok(text[]) from public, anon;
 revoke execute on function intake_txt(jsonb, text) from public, anon;
 revoke execute on function confirm_draft(uuid, jsonb, text) from public, anon;
 revoke execute on function confirm_drafts(jsonb) from public, anon;
@@ -575,6 +603,7 @@ grant execute on function intake_allowed_keys(text) to authenticated, service_ro
 grant execute on function intake_fields_ok(text, jsonb) to authenticated, service_role;
 grant execute on function intake_canonical(text, jsonb) to authenticated, service_role;
 grant execute on function intake_quotes_ok(text[]) to authenticated, service_role;
+grant execute on function intake_flags_ok(text[]) to authenticated, service_role;
 grant execute on function intake_txt(jsonb, text) to authenticated, service_role;
 grant execute on function confirm_draft(uuid, jsonb, text) to authenticated, service_role;
 grant execute on function confirm_drafts(jsonb) to authenticated, service_role;
@@ -589,7 +618,7 @@ revoke all on intake_drafts from authenticated;
 grant select, delete on intake_drafts to authenticated;
 -- Insert only the content columns. status, outcome, created_by, created_at and the
 -- resolution columns stay server defaults, so a client cannot insert a "confirmed" draft.
-grant insert (team_id, kind, source, source_item_id, ordinal, source_hash, proposed, quotes)
+grant insert (team_id, kind, source, source_item_id, ordinal, source_hash, proposed, quotes, flags)
   on intake_drafts to authenticated;
 
 alter table intake_drafts enable row level security;
@@ -615,20 +644,42 @@ create policy intake_drafts_delete on intake_drafts
   using (is_team_member(team_id) and auth_role() = 'founder' and status <> 'confirmed');
 
 -- ---------------------------------------------------------------------------
--- intake_runs: the sync log (D10)
+-- intake_runs: the sync log (D10), and the HARD daily caps
 --
 -- One row per intake run: a chat message, a paste-in, a Granola note, an email, a
--- sweep. Counts and a short error code only, never source content (D4). It is also
--- the cap counter: today's sort and extract calls and chat/paste submissions are
--- summed from here before any model call (intake_usage_today below).
+-- sweep item. Counts and a short error code only, never source content (D4).
+--
+-- It is also the cap counter, and the caps are hard: a run RESERVES its model calls
+-- with intake_reserve() BEFORE any model call. intake_reserve() takes advisory locks
+-- (the team's, then a global one), sums what today's rows already used, and inserts
+-- the run row only when the reservation fits under both the per-team and the global
+-- caps. Concurrent submissions queue on the lock, so N tabs or a script POSTing in
+-- parallel can never get more than the cap. intake_finish_run() fills in the outcome.
 --
 --   * Readable only by founders who are members of the team (same rule as drafts).
 --     Staff, keshif and reviewers read nothing, even if added to team_members.
---   * Founders may INSERT rows for chat/paste only, for their own team: those runs
---     happen inside the founder's own server action through ctx.db, so they need no
---     adminClient() path. granola/github/email rows are written by the service role.
---     Counts are non-negative, so a founder can only ever raise their own usage.
---   * No client UPDATE or DELETE: the log is append-only for clients.
+--   * No client INSERT, UPDATE or DELETE at all. Founders write rows only through
+--     intake_reserve / intake_finish_run, for chat/paste and their own team, so they
+--     cannot forge counts (to hide usage, or to burn the global ceiling for others).
+--     granola/github/email rows are written by the service role through the same
+--     functions.
+--   * What a row counts toward today's usage ("effective" counts, intake_runs_today):
+--       - chat/paste rows, and any row still 'running': the larger of reserved and
+--         reported calls. A founder can never report a call away. A 'running' row
+--         whose finish never came (crash, timeout; "stale" after 10 minutes) counts in
+--         full, so a failed finish is still counted.
+--       - other finished rows (service role only): the reported calls, which
+--         intake_finish_run bounds by the reservation (sort said "irrelevant", so the
+--         reserved extract was never made).
+--   * The chat allowance counts only chat/paste runs that reserved an extract call,
+--     i.e. that reached the model. Empty, too long and duplicate texts are logged
+--     with a reservation of 0 calls; capped refusals reserve nothing.
+--   * The global ceiling sums every team's effective usage, each team's share
+--     clamped at the per-team cap, so no one team (or forged row) can use it up.
+--
+-- The cap VALUES live in one place: intake_caps() below. src/lib/agents/limits.ts
+-- mirrors them for display, and tests/db/intake-caps.test.ts fails if they differ.
+-- They are never taken from a caller: an RPC caller cannot raise its own cap.
 -- ---------------------------------------------------------------------------
 
 create table intake_runs (
@@ -637,28 +688,32 @@ create table intake_runs (
   source text not null check (source in ('chat', 'paste', 'granola', 'github', 'email')),
   started_at timestamptz not null default now(),
   finished_at timestamptz,
-  -- ok: ran; error: failed (error_code says why); capped: over today's limit, no model
-  -- call made, the item waits; skipped: nothing to do (already drafted, too long, sorted none).
-  status text not null check (status in ('ok', 'error', 'capped', 'skipped')),
+  -- running: reserved, model call(s) may be in flight; ok: ran; error: failed
+  -- (error_code says why); capped: refused by a cap, no model call, the item waits;
+  -- skipped: nothing to do (already drafted, too long, empty, sorted none).
+  status text not null check (status in ('running', 'ok', 'error', 'capped', 'skipped')),
   items_read int not null default 0 check (items_read between 0 and 10000),
   drafts_made int not null default 0 check (drafts_made between 0 and 10000),
   dropped int not null default 0 check (dropped between 0 and 10000),
+  -- Calls reserved by intake_reserve() before any model call.
+  sort_reserved int not null default 0 check (sort_reserved between 0 and 10000),
+  extract_reserved int not null default 0 check (extract_reserved between 0 and 10000),
+  -- Calls actually made, reported by intake_finish_run().
   sort_calls int not null default 0 check (sort_calls between 0 and 10000),
   extract_calls int not null default 0 check (extract_calls between 0 and 10000),
-  -- A short machine code (quote_not_found, too_long, cap, llm_timeout ...), never
+  -- A short machine code (quote_not_found, too_long, cap_team, llm_timeout ...), never
   -- source text, a subject line or a provider message.
   error_code text check (error_code ~ '^[a-z0-9_]{1,40}$'),
-  constraint intake_runs_finished_after_start check (finished_at is null or finished_at >= started_at)
+  constraint intake_runs_finished_after_start check (finished_at is null or finished_at >= started_at),
+  constraint intake_runs_running_unfinished check (status <> 'running' or finished_at is null)
 );
 
 create index on intake_runs (team_id, started_at desc);
+create index on intake_runs (started_at);
 
 revoke all on intake_runs from anon;
 revoke all on intake_runs from authenticated;
 grant select on intake_runs to authenticated;
-grant insert (team_id, source, started_at, finished_at, status, items_read, drafts_made, dropped,
-              sort_calls, extract_calls, error_code)
-  on intake_runs to authenticated;
 
 alter table intake_runs enable row level security;
 
@@ -666,47 +721,253 @@ create policy intake_runs_select on intake_runs
   for select to authenticated
   using (is_team_member(team_id) and auth_role() = 'founder');
 
-create policy intake_runs_insert on intake_runs
-  for insert to authenticated
-  with check (
-    is_team_member(team_id)
-    and auth_role() = 'founder'
-    and source in ('chat', 'paste')
-  );
+-- The daily caps. The ONE place their values live (see the header above).
+--   sort_team      INTAKE_SORT_CAP_PER_TEAM_DAY     sort calls per team per Pacific day
+--   extract_team   INTAKE_EXTRACT_CAP_PER_TEAM_DAY  extract calls per team per Pacific day
+--   chat_team      INTAKE_CHAT_CAP_PER_TEAM_DAY     chat/paste submissions that reach the model
+--   sort_global    INTAKE_SORT_CAP_GLOBAL_DAY       sort calls per Pacific day, all teams
+--   extract_global INTAKE_EXTRACT_CAP_GLOBAL_DAY    extract calls per Pacific day, all teams
+-- AGENTS.md: check with James before raising any of these.
+create function intake_caps()
+returns table (sort_team int, extract_team int, chat_team int, sort_global int, extract_global int)
+language sql
+immutable
+set search_path = public
+as $$
+  select 30, 6, 5, 200, 20
+$$;
 
--- Today's usage for one team, for the caps. "Today" is the Pacific calendar day
--- (America/Los_Angeles), so caps reset at Pacific midnight. p_at exists for tests.
--- chat_submissions counts chat and paste-in runs that were not refused for the cap.
--- Callable by a founder of that team or the service role (the pipeline); anyone else
--- gets 42501.
+-- Internal: today's rows (Pacific day of p_at) with their effective counts, all teams.
+-- Not granted to any client role; the definers below call it.
+create function intake_runs_today(p_at timestamptz)
+returns table (team_id uuid, source text, status text, sort_eff int, extract_eff int)
+language sql
+volatile
+security definer
+set search_path = public
+as $$
+  with day as (
+    select ((p_at at time zone 'America/Los_Angeles')::date) as d
+  )
+  select r.team_id, r.source, r.status,
+         case when r.status = 'running' or r.source in ('chat', 'paste')
+              then greatest(r.sort_calls, r.sort_reserved) else r.sort_calls end,
+         case when r.status = 'running' or r.source in ('chat', 'paste')
+              then greatest(r.extract_calls, r.extract_reserved) else r.extract_calls end
+  from public.intake_runs r, day
+  where r.started_at >= (day.d::timestamp at time zone 'America/Los_Angeles')
+    and r.started_at < ((day.d + 1)::timestamp at time zone 'America/Los_Angeles')
+$$;
+
+-- Internal: one team's usage today.
+create function intake_team_usage(p_team uuid, p_at timestamptz)
+returns table (sort_calls int, extract_calls int, chat_submissions int)
+language sql
+volatile
+security definer
+set search_path = public
+as $$
+  select coalesce(sum(t.sort_eff), 0)::int,
+         coalesce(sum(t.extract_eff), 0)::int,
+         (count(*) filter (where t.source in ('chat', 'paste') and t.status <> 'capped' and t.extract_eff > 0))::int
+  from public.intake_runs_today(p_at) t
+  where t.team_id = p_team
+$$;
+
+-- Internal: all teams' usage today, each team's share clamped at the per-team cap.
+create function intake_global_usage(p_at timestamptz)
+returns table (sort_calls int, extract_calls int)
+language sql
+volatile
+security definer
+set search_path = public
+as $$
+  select coalesce(sum(least(per.s, c.sort_team)), 0)::int,
+         coalesce(sum(least(per.x, c.extract_team)), 0)::int
+  from (select t.team_id, sum(t.sort_eff) as s, sum(t.extract_eff) as x
+        from public.intake_runs_today(p_at) t
+        group by t.team_id) per
+  cross join public.intake_caps() c
+$$;
+
+-- True for the service role (the pipeline: webhooks and sweeps).
+create function intake_is_service() returns boolean
+language sql
+stable
+set search_path = public
+as $$
+  select coalesce(auth.role(), current_setting('request.jwt.claims', true)::json ->> 'role', '') = 'service_role'
+$$;
+
+-- Today's usage for one team, for showing what is left. "Today" is the Pacific calendar
+-- day (America/Los_Angeles), so caps reset at Pacific midnight. p_at exists for tests.
+-- Read-only: the caps themselves are enforced by intake_reserve(). Callable by a founder
+-- of that team or the service role; anyone else gets 42501.
 create function intake_usage_today(p_team uuid, p_at timestamptz default now())
 returns table (sort_calls int, extract_calls int, chat_submissions int)
 language plpgsql
-stable
+volatile
 security definer
 set search_path = public
 as $$
 #variable_conflict use_column
-declare
-  v_day date := (p_at at time zone 'America/Los_Angeles')::date;
 begin
   if not (
-    coalesce(auth.role(), current_setting('request.jwt.claims', true)::json ->> 'role', '') = 'service_role'
+    public.intake_is_service()
     or (auth.uid() is not null and public.is_team_member(p_team)
         and coalesce(public.auth_role() = 'founder', false))
   ) then
     raise exception 'not allowed' using errcode = '42501';
   end if;
-  return query
-    select coalesce(sum(r.sort_calls), 0)::int,
-           coalesce(sum(r.extract_calls), 0)::int,
-           (count(*) filter (where r.source in ('chat', 'paste') and r.status <> 'capped'))::int
-    from public.intake_runs r
-    where r.team_id = p_team
-      and r.started_at >= (v_day::timestamp at time zone 'America/Los_Angeles')
-      and r.started_at < ((v_day + 1)::timestamp at time zone 'America/Los_Angeles');
+  return query select * from public.intake_team_usage(p_team, p_at);
 end;
 $$;
 
+-- Reserve model calls for one run, BEFORE any model call. Returns one row:
+--   (run_id, null)          reserved: make the calls, then call intake_finish_run(run_id, ...)
+--   (null, 'cap_team')      over a per-team cap: make no call. A 'capped' log row was written.
+--   (null, 'cap_global')    over a global ceiling: make no call. A 'capped' log row was written.
+-- p_sort / p_extract: calls this run may make (0..10 each). (0, 0) always succeeds: it
+-- opens a log line for a run that will make no call (empty, too long, duplicate).
+-- Founders: own team, chat/paste only, at most one extract and no sort per run. The
+-- service role: any team and source. Anyone else: 42501.
+create function intake_reserve(p_team uuid, p_source text, p_sort int, p_extract int)
+returns table (run_id uuid, refusal text)
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+declare
+  c record;
+  t record;
+  g record;
+  v_refusal text;
+  v_id uuid;
+begin
+  if p_source is null or p_source not in ('chat', 'paste', 'granola', 'github', 'email') then
+    raise exception 'unknown source' using errcode = '22023';
+  end if;
+  if p_sort is null or p_extract is null or p_sort not between 0 and 10 or p_extract not between 0 and 10 then
+    raise exception 'reserve 0 to 10 calls of each kind' using errcode = '22023';
+  end if;
+  if not public.intake_is_service() then
+    if auth.uid() is null or p_team is null or not public.is_team_member(p_team)
+       or coalesce(public.auth_role() <> 'founder', true)
+       or p_source not in ('chat', 'paste') then
+      raise exception 'not allowed' using errcode = '42501';
+    end if;
+    if p_sort <> 0 or p_extract > 1 then
+      raise exception 'a chat or paste-in run makes at most one extract call and no sort call'
+        using errcode = '22023';
+    end if;
+  end if;
+
+  if p_sort > 0 or p_extract > 0 then
+    -- Team first, then global: always the same order, so two reservations never deadlock.
+    -- Both are transaction-scoped: released when this call's transaction commits, by which
+    -- time the new row is visible to the next waiter.
+    perform pg_advisory_xact_lock(hashtext('intake_reserve'), hashtext(p_team::text));
+    perform pg_advisory_xact_lock(hashtext('intake_reserve'), 0);
+
+    select * into c from public.intake_caps();
+    select * into t from public.intake_team_usage(p_team, now());
+    select * into g from public.intake_global_usage(now());
+
+    if (p_sort > 0 and t.sort_calls + p_sort > c.sort_team)
+       or (p_extract > 0 and t.extract_calls + p_extract > c.extract_team)
+       or (p_extract > 0 and p_source in ('chat', 'paste') and t.chat_submissions + 1 > c.chat_team) then
+      v_refusal := 'cap_team';
+    elsif (p_sort > 0 and g.sort_calls + p_sort > c.sort_global)
+       or (p_extract > 0 and g.extract_calls + p_extract > c.extract_global) then
+      v_refusal := 'cap_global';
+    end if;
+  end if;
+
+  if v_refusal is not null then
+    insert into public.intake_runs (team_id, source, status, items_read, error_code, finished_at)
+      values (p_team, p_source, 'capped', 1, v_refusal, now());
+    return query select null::uuid, v_refusal;
+    return;
+  end if;
+
+  insert into public.intake_runs (team_id, source, status, sort_reserved, extract_reserved)
+    values (p_team, p_source, 'running', p_sort, p_extract)
+    returning id into v_id;
+  return query select v_id, null::text;
+end;
+$$;
+
+-- Fill in a reserved run's outcome, once. p_status: ok | error | skipped. Calls reported
+-- may not exceed the reservation (22023). For chat/paste the reservation counts anyway
+-- (see the header), so reporting fewer calls never frees allowance.
+-- Callable by a founder of the run's team for chat/paste runs, or the service role.
+-- Not yours, or no such run: 42501. Already finished: 55000.
+create function intake_finish_run(
+  p_run uuid,
+  p_status text,
+  p_items_read int default 1,
+  p_drafts_made int default 0,
+  p_dropped int default 0,
+  p_sort_calls int default 0,
+  p_extract_calls int default 0,
+  p_error_code text default null
+)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  r public.intake_runs;
+begin
+  select * into r from public.intake_runs where id = p_run for update;
+  if not found or not (
+    public.intake_is_service()
+    or (auth.uid() is not null and public.is_team_member(r.team_id)
+        and coalesce(public.auth_role() = 'founder', false)
+        and r.source in ('chat', 'paste'))
+  ) then
+    raise exception 'run not found' using errcode = '42501';
+  end if;
+  if r.status <> 'running' then
+    raise exception 'run is already %', r.status using errcode = '55000';
+  end if;
+  if p_status is null or p_status not in ('ok', 'error', 'skipped') then
+    raise exception 'status must be ok, error or skipped' using errcode = '22023';
+  end if;
+  if coalesce(p_sort_calls, -1) not between 0 and r.sort_reserved
+     or coalesce(p_extract_calls, -1) not between 0 and r.extract_reserved then
+    raise exception 'more calls reported than were reserved' using errcode = '22023';
+  end if;
+  update public.intake_runs
+    set status = p_status,
+        finished_at = greatest(now(), r.started_at),
+        items_read = coalesce(p_items_read, 0),
+        drafts_made = coalesce(p_drafts_made, 0),
+        dropped = coalesce(p_dropped, 0),
+        sort_calls = p_sort_calls,
+        extract_calls = p_extract_calls,
+        error_code = p_error_code
+    where id = p_run;
+end;
+$$;
+
+revoke execute on function intake_caps() from public, anon, authenticated;
+revoke execute on function intake_runs_today(timestamptz) from public, anon, authenticated;
+revoke execute on function intake_team_usage(uuid, timestamptz) from public, anon, authenticated;
+revoke execute on function intake_global_usage(timestamptz) from public, anon, authenticated;
+revoke execute on function intake_is_service() from public, anon;
 revoke execute on function intake_usage_today(uuid, timestamptz) from public, anon;
+revoke execute on function intake_reserve(uuid, text, int, int) from public, anon;
+revoke execute on function intake_finish_run(uuid, text, int, int, int, int, int, text) from public, anon;
+grant execute on function intake_caps() to service_role;
+grant execute on function intake_runs_today(timestamptz) to service_role;
+grant execute on function intake_team_usage(uuid, timestamptz) to service_role;
+grant execute on function intake_global_usage(timestamptz) to service_role;
+grant execute on function intake_is_service() to authenticated, service_role;
 grant execute on function intake_usage_today(uuid, timestamptz) to authenticated, service_role;
+grant execute on function intake_reserve(uuid, text, int, int) to authenticated, service_role;
+grant execute on function intake_finish_run(uuid, text, int, int, int, int, int, text) to authenticated, service_role;
