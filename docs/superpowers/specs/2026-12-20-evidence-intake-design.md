@@ -495,7 +495,7 @@ Vendor facts below were checked against the vendors' own docs on 2026-12-20; any
 ### Chat box and paste-in (P1)
 
 - "Tell us what happened" on founder home: one message in (at most `INTAKE_MAX_CHAT_CHARS`), drafts out to the same inbox. Paste-in on the inbox page takes notes or a transcript up to `INTAKE_MAX_ITEM_CHARS`.
-- Both are server actions: `getCtx()`, founder role, team from `founderTeamId`, consent re-checked, Zod-validated, logic in a plain module. Extraction runs in `after()`, so the page never waits on the model.
+- Both are server actions: `getCtx()`, founder role, team from `founderTeamId`, consent re-checked, Zod-validated, logic in a plain module (`src/lib/intake/submit.ts`). **As built in P1, extraction runs while the founder waits** (one extract call, at most `INTAKE_TIMEOUT_MS`), not in `after()`, so the box can say how many drafts it made, which were left out and why, or that today's limit is reached. Paste-in has its own page, `/inbox/paste`, with the California recording reminder. Dedupe happens before any model call: text whose `sourceHash` matches any of the team's drafts (pending or resolved) is skipped with a friendly message. Every submission past the identity checks writes one sync log line, including empty, too long, duplicate, capped and failed ones.
 - Paste-in is the fallback for every source: it always works, whatever Granola, GitHub or email do.
 
 ### Granola (P3)
@@ -636,6 +636,8 @@ Proposed constants for `src/lib/agents/limits.ts`. "Day" is the Pacific calendar
 Email room for sign-in mail on one free Resend account: 30 inbound a day leaves 70 of the 100 daily for sign-in links and the digest; 30 x 31 = 930 inbound a month leaves 2,070 of 3,000. But Resend counts mail when it arrives, so a flood to a leaked address uses the quota whatever our cap says. Only a separate account or a paid plan guarantees room (Open question 12). The cap, plus token rotation, limits the damage until then.
 
 The cap counter is the sync log itself (count today's rows per team and kind). Like `canRun`, it is soft under concurrency: two simultaneous items can both pass. The global ceiling has room for that.
+
+**Chat and paste-in are not under the global ceiling (as built in P1).** They run in the founder's own server action through `ctx.db`, and a founder cannot read other teams' sync log (RLS), so `intake_usage_today()` is per team only. The global ceilings (`INTAKE_*_CAP_GLOBAL_DAY`) are enforced for the service-role sources (Granola and email, P3 onwards), which count every team's rows. Chat and paste-in are bounded instead by the per-team caps times the number of teams: at most `INTAKE_CHAT_CAP_PER_TEAM_DAY` (5) submissions and `INTAKE_EXTRACT_CAP_PER_TEAM_DAY` (6) extracts per team per day, so 10 teams x 6 = 60 extracts a day at most, worst case 60 x $0.050 = **$3.00 a day** for chat and paste-in alone (a chat message is at most 4,000 characters, so chat-only worst case is far lower: about $0.026 per call (2,834 input and 2,000 output tokens), about $1.55 a day). That is above the $1.07 a day the global ceiling implies in Cost arithmetic. Open item for James: accept this bound, or add a security definer `intake_global_usage_today()` (counts only, no team ids) in a later migration so chat and paste-in also stop at the global ceiling. The Anthropic Console monthly spend limit stays the final backstop either way.
 
 ## Env vars
 
