@@ -34,7 +34,13 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #ddd; }
 .consent { padding-left: 20px; }
 .consent li { margin-bottom: 8px; }
 .nav button.link, .nav a { min-height: 40px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions .form { margin: 0; }
+.actions button, a.button { min-height: 44px; }
+a.button { display: inline-block; box-sizing: border-box; padding: 12px 16px; border-radius: 6px; background: #0b57d0; color: #fff; text-decoration: none; text-align: center; }
 @media (max-width: 480px) {
+  .actions .form { flex: 1 1 100%; }
+  a.button { display: block; width: 100%; }
   .grid2 { grid-template-columns: 1fr; }
   .form button, main > form > button, section > form > button { width: 100%; }
 }

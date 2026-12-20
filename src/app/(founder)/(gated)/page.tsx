@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AdvisorCards, type AdvisorCardView } from "@/components/home/AdvisorCards";
 import { HomeView } from "@/components/home/HomeView";
@@ -5,6 +6,10 @@ import { benchmarksFor } from "@/lib/benchmarks/load";
 import { getTeamData } from "@/lib/data/teamData";
 import { citeLabel, newestBatch } from "@/lib/home/advisorCards";
 import { deriveSnapshot } from "@/lib/home/snapshot";
+import { GATE_DAYS } from "@/lib/gates/tiers";
+import { computeSignals } from "@/lib/signals/compute";
+import { homeNotice } from "@/lib/signals/labels";
+import { activeNudges, meetingRequestedAt, openSubmissionTeams } from "@/lib/signals/nudges";
 import { getCtx, serverClient } from "@/lib/supabase/server";
 import { founderTeamId } from "../team";
 
@@ -36,7 +41,16 @@ export default async function HomePage() {
     console.error("benchmarks failed:", e instanceof Error ? e.message : e);
     return undefined;
   });
-  return (
+  // Signals are optional here too: a failure must not take the home page down.
+  const signals = await Promise.all([activeNudges(ctx.db, [teamId]), openSubmissionTeams(ctx.db, [teamId])])
+    .then(([nudges, open]) =>
+      computeSignals(data, new Date(), open.has(teamId), GATE_DAYS, meetingRequestedAt(nudges)),
+    )
+    .catch((e) => {
+      console.error("signals failed:", e instanceof Error ? e.message : e);
+      return [];
+    });
+  const home = (
     <HomeView
       benchmarks={benchmarks}
       snapshot={deriveSnapshot(data)}
@@ -46,5 +60,15 @@ export default async function HomePage() {
         .map((e) => ({ id: e.id, hypothesis: e.hypothesis, status: e.status }))}
       advisorSlot={cards.length > 0 ? <AdvisorCards cards={cards} /> : null}
     />
+  );
+  if (signals.length === 0) return home;
+  // HomeView is shared with the staff founder page, so the notice sits outside it.
+  return (
+    <>
+      <p className="card" role="status">
+        <Link href="/gate">{homeNotice(signals.map((s) => s.trigger))}</Link>
+      </p>
+      {home}
+    </>
   );
 }

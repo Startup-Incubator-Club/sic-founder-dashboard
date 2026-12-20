@@ -2,6 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { llmFromEnv } from "@/lib/agents/llm";
 import { runAdvisors } from "@/lib/agents/runner";
 import { runShadow } from "@/lib/agents/shadow";
+import { sendDigest, type DigestResult } from "@/lib/signals/digest";
+import { syncAllTeams, type SyncResult } from "@/lib/signals/sync";
 import { adminClient } from "@/lib/supabase/admin";
 
 export const maxDuration = 300;
@@ -41,12 +43,30 @@ export async function GET(req: Request): Promise<Response> {
     console.error("cron: could not list teams:", error.message);
     return Response.json({ error: "Could not list teams" }, { status: 500 });
   }
+
+  // Meeting signals and the staff digest are arithmetic, not AI: they run before the LLM
+  // check, each on its own, so neither depends on LLM_MODE or on the other's success.
+  let signals: SyncResult | { error: string };
+  try {
+    signals = await syncAllTeams();
+  } catch (e) {
+    console.error("cron: signals sync failed:", message(e));
+    signals = { error: "signals sync failed" };
+  }
+  let digest: DigestResult | { error: string };
+  try {
+    digest = await sendDigest();
+  } catch (e) {
+    console.error("cron: digest failed:", message(e));
+    digest = { error: "digest failed" };
+  }
+
   let llm;
   try {
     llm = llmFromEnv();
   } catch (e) {
     console.error("cron:", message(e));
-    return Response.json({ error: "LLM is not configured" }, { status: 500 });
+    return Response.json({ error: "LLM is not configured", signals, digest }, { status: 500 });
   }
   const advisorRuns = await Promise.allSettled((teams ?? []).map((t) => runAdvisors(t.id as string, "daily", llm)));
   let failed = 0;
@@ -68,5 +88,5 @@ export async function GET(req: Request): Promise<Response> {
     if (r.status === "rejected") console.error("cron: shadow run failed:", message(r.reason));
   }
 
-  return Response.json({ teams: (teams ?? []).length, failed, shadows: shadowIds.length });
+  return Response.json({ teams: (teams ?? []).length, failed, shadows: shadowIds.length, signals, digest });
 }

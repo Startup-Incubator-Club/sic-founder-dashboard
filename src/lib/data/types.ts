@@ -78,3 +78,24 @@ export type TeamData = {
   decisions: Decision[];
   spend: SpendEntry[];
 };
+
+export type NudgeTrigger = "checklist_complete" | "stalled" | "gate_soon" | "meeting_requested";
+export type NudgeState = "open" | "acknowledged" | "snoozed" | "booked" | "resolved";
+
+/** A nudges row (migration 0013). `facts` holds numbers only (check constraint). */
+export type NudgeRow = {
+  id: string;
+  team_id: string;
+  trigger: NudgeTrigger;
+  state: NudgeState;
+  facts: Record<string, number | null>;
+  snoozed_until: string | null;
+  booking_released_at: string | null;
+  requested_by: string | null;
+  acted_by: string | null;
+  acted_at: string | null;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+  resolved_reason: "condition_cleared" | "booked" | null;
+};

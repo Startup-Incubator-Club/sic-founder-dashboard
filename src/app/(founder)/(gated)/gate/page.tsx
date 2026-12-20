@@ -1,12 +1,18 @@
 import { redirect } from "next/navigation";
 import { TierProgress } from "@/components/charts/TierProgress";
+import { FounderSignals } from "@/components/signals/FounderSignals";
 import { getTeamData } from "@/lib/data/teamData";
 import { checklist } from "@/lib/gates/checklist";
 import { gateDayLabel, laDate } from "@/lib/gates/gateDay";
 import { latestSubmission, type SubmissionStatus } from "@/lib/gates/submit";
-import type { Tier } from "@/lib/gates/tiers";
+import { GATE_DAYS, type Tier } from "@/lib/gates/tiers";
+import { bookingLink, bookingVisible, type BookingLink } from "@/lib/signals/booking";
+import { computeSignals } from "@/lib/signals/compute";
+import { ELIGIBLE_TEXT } from "@/lib/signals/labels";
+import { activeNudges, meetingRequestedAt, mergeLive, openSubmissionTeams } from "@/lib/signals/nudges";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "../../team";
+import { AskMeetingForm } from "./AskMeetingForm";
 import { LlcForm, ShowcaseNotesForm } from "./AttestForms";
 import { SubmitGateForm } from "./SubmitGateForm";
 
@@ -59,16 +65,40 @@ function Status({ sub }: { sub: SubmissionStatus }) {
   );
 }
 
+/** The Keshif booking link: a plain new-tab link with no referrer. Personal data only for known hosts. */
+function BookingButton({ link }: { link: BookingLink }) {
+  const host = new URL(link.href).hostname;
+  return (
+    <>
+      <p>
+        <a className="button" href={link.href} target="_blank" rel="noopener noreferrer">
+          Book time with the Keshif partner
+        </a>
+      </p>
+      <p className="muted">
+        Opens {host}
+        {link.prefilled ? " with your name and email filled in." : "."}
+      </p>
+    </>
+  );
+}
+
 export default async function GatePage() {
   const ctx = await getCtx();
   if (!ctx) redirect("/login");
   const teamId = await founderTeamId(ctx);
   if (!teamId) redirect("/login");
 
-  const [data, latest] = await Promise.all([
+  const [data, latest, nudges, openTeams, profile] = await Promise.all([
     getTeamData(ctx, teamId),
     latestSubmission(ctx, teamId),
+    activeNudges(ctx.db, [teamId]),
+    openSubmissionTeams(ctx.db, [teamId]),
+    ctx.db.from("profiles").select("name, email").eq("id", ctx.userId).maybeSingle(),
   ]);
+  const open = openTeams.has(teamId);
+  // The same arithmetic staff see on /staff, on the same live data.
+  const live = mergeLive(computeSignals(data, new Date(), open, GATE_DAYS, meetingRequestedAt(nudges)), nudges);
 
   if (data.team.tier >= 5) {
     return (
@@ -76,6 +106,11 @@ export default async function GatePage() {
         <h1>Gates</h1>
         <p>You have cleared every tier.</p>
         {latest && <Status sub={latest} />}
+        <FounderSignals live={live} />
+        <section>
+          <h2>Talk to SIC</h2>
+          <AskMeetingForm />
+        </section>
       </main>
     );
   }
@@ -84,6 +119,22 @@ export default async function GatePage() {
   const list = checklist(next, data);
   const day = gateDayLabel(next);
   const waiting = latest !== null && latest.tier === next && latest.decision === null;
+  const eligible = list.complete && !waiting;
+  const released =
+    nudges.find((n) => n.trigger === "checklist_complete")?.booking_released_at ?? null;
+  const link =
+    eligible &&
+    bookingVisible({
+      mode: process.env.KESHIF_BOOKING_RELEASE,
+      complete: list.complete,
+      open,
+      booking_released_at: released,
+    })
+      ? bookingLink(process.env.KESHIF_BOOKING_URL, {
+          name: (profile.data?.name as string | undefined) ?? "",
+          email: (profile.data?.email as string | undefined) ?? "",
+        })
+      : null;
 
   return (
     <main>
@@ -115,6 +166,22 @@ export default async function GatePage() {
         </section>
       )}
 
+      {eligible ? (
+        <div className="card">
+          <p>
+            <strong>{ELIGIBLE_TEXT}</strong>
+          </p>
+          {link && <BookingButton link={link} />}
+          <AskMeetingForm />
+        </div>
+      ) : (
+        <section>
+          <h2>Talk to SIC</h2>
+          <p className="muted">Stuck, or want a second opinion? SIC staff see your request on their dashboard right away.</p>
+          <AskMeetingForm />
+        </section>
+      )}
+
       {!waiting && (
         <section>
           <h2>Ask for review</h2>
@@ -125,6 +192,8 @@ export default async function GatePage() {
           <SubmitGateForm tier={next} complete={list.complete} />
         </section>
       )}
+
+      <FounderSignals live={live} />
     </main>
   );
 }

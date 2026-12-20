@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { beforeAll, describe, expect, it } from "vitest";
 import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
 
@@ -56,5 +57,16 @@ describe("core schema", () => {
     expect(users.data.users).toHaveLength(0);
     const teams = await admin.from("teams").select("id");
     expect(teams.data).toHaveLength(0);
+  });
+
+  it("nudges and nudge_digests have RLS enabled", () => {
+    // pg_class is not exposed through PostgREST, so ask Postgres directly (local DB only).
+    const url = process.env.SUPABASE_DB_URL ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+    const out = execFileSync(
+      "psql",
+      [url, "-tAc", "select relname || '=' || relrowsecurity from pg_class where relname in ('nudges', 'nudge_digests') and relkind = 'r' order by relname"],
+      { encoding: "utf8" },
+    );
+    expect(out.trim().split("\n")).toEqual(["nudge_digests=true", "nudges=true"]);
   });
 });

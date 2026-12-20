@@ -6,7 +6,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 - [ ] Create the Supabase project (Free until Jan 25). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
-- [ ] `npx supabase db push` (applies migrations 0001 to 0012).
+- [ ] `npx supabase db push` (applies migrations 0001 to 0013).
 - [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
@@ -23,9 +23,11 @@ Everything here is run by a person. Nothing in the repo deploys itself.
   - [ ] `EMAIL_FROM` on a Resend-verified domain (add the DNS records Resend lists on the sending domain first)
   - [ ] `SITE_URL` = the production URL, no trailing slash
   - [ ] `CRON_SECRET` = random, at least 16 characters
+  - [ ] `KESHIF_BOOKING_URL` = the Keshif partner's https Calendly or Cal.com link (optional: unset hides the booking link on `/gate`)
+  - [ ] `KESHIF_BOOKING_RELEASE` = `auto` (default) or `staff` (pending James, open question S2)
   - [ ] Do not set `SEED_PASSWORD` in production
 - [ ] Deploy to production.
-- [ ] Vercel schedules: confirm `daily-advisors` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ teams, failed, shadows }`.
+- [ ] Vercel schedules: confirm `daily-advisors` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ teams, failed, shadows, signals, digest }`. `signals` and `digest` run before the LLM check, so they appear even when the response is a 500 for the advisor part.
 - [ ] Never run `npm run seed` against production.
 
 ## B. Before real founders (launch gates)
@@ -66,14 +68,14 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/consent` | Founder consent screen |
 | `/` | Founder home: advisor cards, decisions |
 | `/log/*` | Founder logging: interviews, experiments, metrics, spend |
-| `/gate` | Founder gate submission (max duration 300 s) |
+| `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep |
-| `/staff`, `/staff/invite` | Staff home and invites |
+| `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |
 | `/staff/review/[submissionId]` | Committee review and votes |
 | `/staff/compare` | Human result next to the sealed shadow verdict |
 | `/api/health` | Health check |
-| `/api/cron/daily` | Daily advisors for every team, and retry of missing shadow verdicts. Needs `Authorization: Bearer $CRON_SECRET` |
+| `/api/cron/daily` | Syncs meeting signals (nudges) and sends the staff meeting digest (at most once per Pacific day), then daily advisors for every team, and retry of missing shadow verdicts. Needs `Authorization: Bearer $CRON_SECRET` |
 
 ## E. Bootstrap (once, Supabase SQL editor)
 

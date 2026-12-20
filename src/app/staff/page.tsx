@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { MeetingList } from "@/components/signals/MeetingList";
+import { isStaffLike } from "@/lib/data/ctx";
+import { bookingMode } from "@/lib/signals/booking";
 import { cohortRows, type Risk } from "@/lib/staff/cohort";
 import { requireStaffCtx } from "./guard";
 
@@ -22,6 +25,7 @@ export default async function CohortPage() {
         </p>
       )}
       <p className="muted">Reading a team here is written to its access log, which the founders can see.</p>
+      {isStaffLike(ctx.role) && <MeetingList rows={rows} mode={bookingMode(process.env.KESHIF_BOOKING_RELEASE)} />}
       {rows.length === 0 && <p className="muted">No teams are visible to you.</p>}
       {rows.map((r) => (
         <article key={r.teamId} className="card">
