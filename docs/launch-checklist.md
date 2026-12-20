@@ -100,18 +100,16 @@ Resend counts every received email against the account's quota (free plan: 100 a
 | `/log/*` | Founder logging: interviews, experiments, metrics, spend |
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep |
-| `/connections` | Founder connections: connect or disconnect Granola and GitHub (versioned consent each), status, and the sync logs |
-| `/connections` | Founder connections: connect or disconnect Granola (versioned consent), status, and the Granola sync log; email forwarding (create, rotate or turn off the team's private address, shown once; Gmail forwarding-confirmation codes) |
+| `/connections` | Founder connections: connect or disconnect Granola and GitHub (versioned consent each), status, and the sync logs; email forwarding (create, rotate or turn off the team's private address, shown once; Gmail forwarding-confirmation codes) |
 | `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |
 | `/staff/review/[submissionId]` | Committee review and votes |
 | `/staff/compare` | Human result next to the sealed shadow verdict |
 | `/api/health` | Health check |
 | `/api/cron/daily` | Syncs meeting signals (nudges) and sends the staff meeting digest (at most once per Pacific day), then daily advisors for every team, and retry of missing shadow verdicts. Needs `Authorization: Bearer $CRON_SECRET` |
-| `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids older than 7 days; with `GITHUB_APP_MODE` on, also recomputes each connected team's last 8 weeks of GitHub counts. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
+| `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids and Gmail forwarding confirmations older than 7 days; with `GITHUB_APP_MODE` on, also recomputes each connected team's last 8 weeks of GitHub counts. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
 | `/api/github/callback` | GitHub App install callback: checks the signed state against the session, the founder's team, and GitHub's `/user/installations`, then links the installation and redirects to `/connections?github=<status>`. 404 when `GITHUB_APP_MODE` is off |
 | `/api/webhooks/github` | GitHub App events (`X-Hub-Signature-256` with `GITHUB_APP_WEBHOOK_SECRET`, deduped on `X-GitHub-Delivery`): uninstall, repository changes, merged PRs, closed issues, production deployments. 404 when `GITHUB_APP_MODE` is off; 401 on a bad signature; recounts run after the 200 |
-| `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids and Gmail forwarding confirmations older than 7 days. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
 | `/api/webhooks/granola/[connectionId]` | Granola note events (Standard Webhooks signature, per-connection secret). 404 when `GRANOLA_MODE` is off or the connection is unknown; 401 on a bad signature; work runs after the 200 |
 | `/api/webhooks/resend` | Resend `email.received` for team forwarding addresses (Svix signature, `RESEND_INBOUND_WEBHOOK_SECRET`). 404 when `INBOUND_EMAIL_MODE` is off; 401 on a bad signature; 200 for unknown addresses (dropped silently); work runs after the 200 |
 

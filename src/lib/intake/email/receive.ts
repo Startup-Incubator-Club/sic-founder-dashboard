@@ -20,7 +20,7 @@ import { adminClient } from "@/lib/supabase/admin";
 import type { IntakeKind } from "../extract";
 import { budgetFor } from "../granola/sync";
 import { runExtraction, sourceHash, type RunExtractionResult } from "../pipeline";
-import { hashToken, inboundDomainFromEnv, parseRecipient } from "./address";
+import { bareAddress, hashToken, inboundDomainFromEnv, isInboundToken, parseRecipient } from "./address";
 import { ResendInboundError, type ReceivedEmail, type ResendInboundClient } from "./client";
 import { resendInboundFromEnv } from "./fromEnv";
 import { decodeHtmlField, htmlToText, isGmailForwardingConfirmation, itemDate, toExtractionText } from "./inbound";
@@ -155,6 +155,34 @@ async function storeConfirmation(
   return true;
 }
 
+/**
+ * Every token of ours among the recipients (unlike parseRecipient, which returns null when two
+ * differ). Used on the fetched message: any token other than the one the webhook named is a mismatch.
+ */
+export function ourTokens(recipients: readonly string[], domain: string): Set<string> {
+  const found = new Set<string>();
+  for (const r of recipients.slice(0, 100)) {
+    const addr = bareAddress(r);
+    if (!addr) continue;
+    const at = addr.indexOf("@");
+    const local = addr.slice(0, at);
+    const host = addr.slice(at + 1).replace(/\.$/, "");
+    if (host !== domain || !local.startsWith("t-")) continue;
+    const token = local.slice(2);
+    if (isInboundToken(token)) found.add(token);
+  }
+  return found;
+}
+
+/**
+ * The duplicate key for a forwarded email: the body only, as the model would read it. The From,
+ * Subject and Date lines are left out on purpose: forwarding the same thread again changes the
+ * receive time, often the Subject ("Fwd: Fwd:") and sometimes the sender, but not the thread.
+ */
+export function emailDedupeHash(email: { text: string | null; html: string | null }): string {
+  return sourceHash(toExtractionText({ text: email.text, html: email.html }).text);
+}
+
 const resendCode = (e: unknown) => (e instanceof ResendInboundError ? `resend_${e.kind}` : "resend_failed");
 
 /**
@@ -192,9 +220,9 @@ export async function processInboundEmail(
     await logRun(db, teamId, started, clock(), { status: "error", code, itemsRead: 0 });
     return out("error", code, 0, teamId);
   }
-  // Belt and braces: if the fetched message names one of our addresses, it must be the same one.
-  const again = parseRecipient([...email.to, ...email.receivedFor], domain);
-  if (again !== null && again !== token) return out("unknown", null);
+  // Belt and braces: every one of our addresses the fetched message names must be this one.
+  const named = ourTokens([...email.to, ...email.receivedFor], domain);
+  if ([...named].some((t) => t !== token)) return out("unknown", null);
 
   const plain = email.text ?? (email.html ? htmlToText(decodeHtmlField(email.html)) : "");
 
@@ -235,7 +263,7 @@ export async function processInboundEmail(
     await logRun(db, teamId, started, clock(), { status: "skipped", code: "too_long", itemsRead: 1 });
     return out("skipped", "too_long", 0, teamId);
   }
-  const hash = sourceHash(text);
+  const hash = emailDedupeHash(email);
   const dup = await db.from("intake_drafts").select("id").eq("team_id", teamId).eq("source_hash", hash).limit(1);
   if (dup.error) return out("error", "db_failed", 0, teamId);
   if ((dup.data ?? []).length > 0) {
@@ -273,7 +301,20 @@ export async function processInboundEmail(
     return out(outcome, line.code, 0, teamId);
   }
 
-  // 6. Drafts, service role, source email, keyed by the Resend email id.
+  // 6. The model calls can take tens of seconds. If the founder turned forwarding off or rotated
+  //    the address meanwhile, write nothing: disconnect promised the email drafts are gone (D7).
+  let stillOurs: boolean;
+  try {
+    stillOurs = (await teamForToken(db, token)) === teamId;
+  } catch {
+    stillOurs = false;
+  }
+  if (!stillOurs) {
+    await logRun(db, teamId, started, clock(), { ...line, status: "skipped", code: "address_revoked", drafts: 0 });
+    return out("skipped", "address_revoked", 0, teamId);
+  }
+
+  // 7. Drafts, service role, source email, keyed by the Resend email id.
   if (r.drafts.length > 0) {
     const ins = await db.from("intake_drafts").upsert(
       r.drafts.map((d) => ({
@@ -282,7 +323,7 @@ export async function processInboundEmail(
         source: "email",
         source_item_id: email.id,
         ordinal: d.ordinal,
-        source_hash: r.hash,
+        source_hash: hash,
         proposed: d.fields,
         quotes: d.quotes,
         created_by: null,

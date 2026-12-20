@@ -4,10 +4,11 @@ import { parseRecipient } from "@/lib/intake/email/address";
 import { EMAIL_CONSENT_VERSION } from "@/lib/intake/email/consent";
 import { FakeResendInboundClient, fakeReceivedEmail } from "@/lib/intake/email/fake";
 import { createInboundAddress, disconnectEmail, rotateInboundAddress } from "@/lib/intake/email/forwarding";
-import { processInboundEmail, teamForToken } from "@/lib/intake/email/receive";
+import { emailDedupeHash, ourTokens, processInboundEmail, teamForToken } from "@/lib/intake/email/receive";
+import type { LlmClient } from "@/lib/agents/llm";
 import type { ReceivedEmail } from "@/lib/intake/email/client";
 import { adminClient, resetDb } from "../db/helpers";
-import { recordingLlm, type RecordingLlm } from "../agents/fakeIntakeLlm";
+import { recordingLlm } from "../agents/fakeIntakeLlm";
 import { draftsOf, makeTeam, runsOf, type TeamSetup } from "./granolaFixtures";
 
 /** P5: one forwarded email from webhook to drafts. Fake Resend client and fake model only. */
@@ -74,7 +75,7 @@ function email(over: Partial<ReceivedEmail> = {}): ReceivedEmail {
   return e;
 }
 
-const deliver = (e: ReceivedEmail, llm: RecordingLlm, extra: { now?: () => Date } = {}) =>
+const deliver = (e: ReceivedEmail, llm: LlmClient, extra: { now?: () => Date } = {}) =>
   processInboundEmail({ emailId: e.id, recipients: [...e.to, ...e.receivedFor] }, { client: resend, llm, ...extra });
 
 beforeEach(async () => {
@@ -310,13 +311,85 @@ describe("processInboundEmail", { timeout: 60_000 }, () => {
     expect((await deliver(email(), recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]))).outcome).toBe("drafted");
   });
 
-  it("the same text forwarded twice is drafted once (no second model call)", async () => {
+  it("the same thread forwarded again later is skipped as a duplicate, with no model call", async () => {
     const llm = recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]);
-    const first = email();
-    await deliver(first, llm);
-    const r = await deliver(email({ text: first.text, subject: first.subject, createdAt: first.createdAt }), llm);
+    const first = email({ createdAt: "2026-12-18T18:00:00.000Z", subject: "Fwd: call notes" });
+    expect((await deliver(first, llm)).outcome).toBe("drafted");
+    // A later forward: new receive time, new Subject prefix, sent from another of the founder's accounts.
+    const again = email({
+      text: first.text,
+      createdAt: "2026-12-19T09:30:00.000Z",
+      subject: "Fwd: Fwd: call notes",
+      from: "Founder <founder@ucsd.edu>",
+    });
+    expect(again.createdAt).not.toBe(first.createdAt);
+    const r = await deliver(again, llm);
     expect(r).toMatchObject({ outcome: "skipped", code: "duplicate" });
     expect(llm.calls).toBe(2);
+    expect(await draftsOf(team.teamId)).toHaveLength(1);
+  });
+
+  it("the duplicate key ignores the headers but not the body", () => {
+    const a = { text: CUSTOMER_TEXT, html: null };
+    expect(emailDedupeHash(a)).toBe(emailDedupeHash({ text: CUSTOMER_TEXT + "\n", html: null }));
+    expect(emailDedupeHash(a)).not.toBe(emailDedupeHash({ text: CUSTOMER_TEXT + "\nP.S. one more thing", html: null }));
+  });
+
+  it("an email in flight when the founder turns forwarding off writes no drafts", async () => {
+    const inner = recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]);
+    // Disconnect after the extract call returns, before the drafts are inserted.
+    const llm: LlmClient = {
+      async complete(args) {
+        const res = await inner.complete(args);
+        if (inner.calls === 2) {
+          const d = await disconnectEmail(team.ctx);
+          if (!d.ok) throw new Error(d.code);
+        }
+        return res;
+      },
+    } as LlmClient;
+    const r = await deliver(email(), llm);
+    expect(r).toMatchObject({ outcome: "skipped", code: "address_revoked", drafts: 0 });
+    expect(inner.calls).toBe(2);
+    expect(await draftsOf(team.teamId)).toHaveLength(0);
+    // The model calls still count towards the caps.
+    const line = (await runsOf(team.teamId)).find((x) => x.error_code === "address_revoked");
+    expect(line).toMatchObject({ status: "skipped", drafts_made: 0, sort_calls: 1, extract_calls: 1 });
+  });
+
+  it("an email in flight when the founder rotates the address writes no drafts", async () => {
+    const inner = recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]);
+    const llm = {
+      async complete(args: Parameters<LlmClient["complete"]>[0]) {
+        const res = await inner.complete(args);
+        if (inner.calls === 2) await rotateInboundAddress(team.ctx);
+        return res;
+      },
+    } as LlmClient;
+    const r = await deliver(email(), llm);
+    expect(r).toMatchObject({ outcome: "skipped", code: "address_revoked" });
+    expect(await draftsOf(team.teamId)).toHaveLength(0);
+  });
+
+  it("a fetched message that names another of our addresses as well is dropped", async () => {
+    const other = `t-${"b".repeat(32)}@${DOMAIN}`;
+    const llm = recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]);
+    // Two of our tokens in the fetched message (parseRecipient would return null and let it through).
+    const e = email({ to: [address, other], receivedFor: [address] });
+    const r = await processInboundEmail({ emailId: e.id, recipients: [address] }, { client: resend, llm });
+    expect(r.outcome).toBe("unknown");
+    expect(llm.calls).toBe(0);
+    expect(await draftsOf(team.teamId)).toHaveLength(0);
+  });
+
+  it("ourTokens lists every token of ours and nothing else", () => {
+    const t1 = "a".repeat(32);
+    const t2 = "b".repeat(32);
+    const found = ourTokens(
+      [`t-${t1}@${DOMAIN}`, `Someone <t-${t2}@${DOMAIN}>`, `t-${t1}@evil.example`, `t-${t1}+x@${DOMAIN}`, "x@y.z"],
+      DOMAIN,
+    );
+    expect([...found].sort()).toEqual([t1, t2]);
   });
 
   it("a Resend fetch failure is logged with a code and makes no model call", async () => {
@@ -340,5 +413,49 @@ describe("processInboundEmail", { timeout: 60_000 }, () => {
     const runs = JSON.stringify(await runsOf(team.teamId));
     expect(runs).not.toContain("SECRET-SUBJECT");
     expect(runs).not.toContain(address);
+  });
+});
+
+describe("creating an address: races", { timeout: 60_000 }, () => {
+  let fresh: TeamSetup;
+  beforeEach(async () => {
+    fresh = await makeTeam("Race Team");
+  });
+
+  const active = async (teamId: string) =>
+    (await admin.from("inbound_addresses").select("token_hash, created_at").eq("team_id", teamId).is("revoked_at", null)).data ?? [];
+
+  it("a create already in flight (fresh active address, no connection yet) is not revoked; the second attempt is turned away", async () => {
+    const winnerHash = "c".repeat(64);
+    expect((await admin.from("inbound_addresses").insert({ team_id: fresh.teamId, token_hash: winnerHash })).error).toBeNull();
+    const r = await createInboundAddress(fresh.ctx, { consentVersion: EMAIL_CONSENT_VERSION });
+    expect(r).toEqual({ ok: false, code: "already_connected" });
+    expect((await active(fresh.teamId)).map((a) => a.token_hash)).toEqual([winnerHash]);
+  });
+
+  it("an address left by a create that died long ago is cleared and a new one made", async () => {
+    const staleHash = "d".repeat(64);
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    expect((await admin.from("inbound_addresses").insert({ team_id: fresh.teamId, token_hash: staleHash, created_at: old })).error).toBeNull();
+    const r = await createInboundAddress(fresh.ctx, { consentVersion: EMAIL_CONSENT_VERSION });
+    if (!r.ok) throw new Error(r.code);
+    const now = await active(fresh.teamId);
+    expect(now).toHaveLength(1);
+    expect(now[0].token_hash).not.toBe(staleHash);
+    expect(await teamForToken(admin, parseRecipient([r.address], DOMAIN)!)).toBe(fresh.teamId);
+  });
+
+  it("two creates at once: exactly one wins, and the address it returns works", async () => {
+    const [a, b] = await Promise.all([
+      createInboundAddress(fresh.ctx, { consentVersion: EMAIL_CONSENT_VERSION }),
+      createInboundAddress(fresh.ctx, { consentVersion: EMAIL_CONSENT_VERSION }),
+    ]);
+    const wins = [a, b].filter((x) => x.ok);
+    expect(wins).toHaveLength(1);
+    const loser = [a, b].find((x) => !x.ok);
+    expect(loser).toEqual({ ok: false, code: "already_connected" });
+    const won = wins[0] as { ok: true; address: string };
+    expect(await teamForToken(admin, parseRecipient([won.address], DOMAIN)!)).toBe(fresh.teamId);
+    expect(await active(fresh.teamId)).toHaveLength(1);
   });
 });

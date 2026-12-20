@@ -99,18 +99,26 @@ async function logRun(teamId: string, code: string): Promise<void> {
   if (error) console.error("inbound email: could not write the sync log:", error.code);
 }
 
-/** A fresh token stored as its hash, as the team's only active address. Returns the token. */
-async function insertAddress(teamId: string, userId: string): Promise<string | null> {
+/** A fresh token stored as its hash, as the team's only active address. */
+async function insertAddress(
+  teamId: string,
+  userId: string,
+): Promise<{ ok: true; token: string; hash: string } | { ok: false; code: string | undefined }> {
   const token = newInboundToken();
+  const hash = hashToken(token);
   const { error } = await adminClient()
     .from("inbound_addresses")
-    .insert({ team_id: teamId, token_hash: hashToken(token), created_by: userId });
+    .insert({ team_id: teamId, token_hash: hash, created_by: userId });
   if (error) {
-    console.error("inbound email: could not store the address:", error.code);
-    return null;
+    // 23505: another address is active for the team (one active per team, migration 0017).
+    if (error.code !== "23505") console.error("inbound email: could not store the address:", error.code);
+    return { ok: false, code: error.code };
   }
-  return token;
+  return { ok: true, token, hash };
 }
+
+/** An address that a create left behind longer ago than this is stale; a fresher one may be a create in flight. */
+const STALE_ADDRESS_MS = 60_000;
 
 async function revokeActive(teamId: string, reason: "rotated" | "disconnected", now: Date): Promise<boolean> {
   const { error } = await adminClient()
@@ -201,10 +209,18 @@ export async function createInboundAddress(
   if (existing.error) return fail("failed");
   if (existing.data && existing.data.status !== "disconnected") return fail("already_connected");
 
-  // Clear any address left active by an earlier half-finished attempt, then make the new one.
-  if (!(await revokeActive(team, "disconnected", now))) return fail("failed");
-  const token = await insertAddress(team, ctx.userId);
-  if (!token) return fail("failed");
+  // Clear an address left active by an earlier attempt that died half way (older than a minute).
+  // A fresher one belongs to a create running right now (a double submit, or a teammate): leave it,
+  // and let the unique index below turn this attempt away.
+  const stale = await db
+    .from("inbound_addresses")
+    .update({ revoked_at: now.toISOString(), revoked_reason: "disconnected" })
+    .eq("team_id", team)
+    .is("revoked_at", null)
+    .lt("created_at", new Date(now.getTime() - STALE_ADDRESS_MS).toISOString());
+  if (stale.error) return fail("failed");
+  const made = await insertAddress(team, ctx.userId);
+  if (!made.ok) return fail(made.code === "23505" ? "already_connected" : "failed");
 
   const consent = {
     status: "connected",
@@ -220,9 +236,15 @@ export async function createInboundAddress(
     ? await db.from("intake_connections").update(consent).eq("id", existing.data.id)
     : await db.from("intake_connections").insert({ team_id: team, source: "email", ...consent });
   if (saved.error) {
-    await revokeActive(team, "disconnected", now);
+    // Revoke only the address this attempt made, never another one.
+    await db
+      .from("inbound_addresses")
+      .update({ revoked_at: now.toISOString(), revoked_reason: "disconnected" })
+      .eq("token_hash", made.hash)
+      .is("revoked_at", null);
     return fail(saved.error.code === "23505" ? "already_connected" : "failed");
   }
+  const token = made.token;
   await logRun(team, "connected");
   return { ok: true, address: formatAddress(token, domain) };
 }
@@ -246,10 +268,10 @@ export async function rotateInboundAddress(ctx: Ctx, deps: EmailDeps = {}): Prom
   // Revoke first: the unique index allows one active address, and the old one must die even if
   // making the new one fails (the founder can rotate again).
   if (!(await revokeActive(team, "rotated", now))) return fail("failed");
-  const token = await insertAddress(team, ctx.userId);
-  if (!token) return fail("failed");
+  const made = await insertAddress(team, ctx.userId);
+  if (!made.ok) return fail("failed");
   await logRun(team, "address_rotated");
-  return { ok: true, address: formatAddress(token, domain) };
+  return { ok: true, address: formatAddress(made.token, domain) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -297,7 +319,8 @@ export async function disconnectEmail(ctx: Ctx, deps: EmailDeps = {}): Promise<E
   // 3. Gmail confirmations and per-item hashes: nothing kept that is no longer needed.
   const delConf = await db.from("inbound_confirmations").delete().eq("team_id", team);
   if (delConf.error) return fail("failed");
-  await db.from("intake_items").delete().eq("team_id", team).eq("source", "email");
+  const delItems = await db.from("intake_items").delete().eq("team_id", team).eq("source", "email");
+  if (delItems.error) return fail("failed");
 
   // 4. Consent withdrawn.
   const upd = await db

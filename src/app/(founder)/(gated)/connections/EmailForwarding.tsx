@@ -10,7 +10,7 @@ import {
   type EmailConfirmation,
   type EmailStatus,
 } from "@/lib/intake/email/forwarding";
-import { DismissConfirmationForm, EmailCreateForm, EmailDisconnectForm, EmailRotateForm } from "./EmailForm";
+import { DismissConfirmationForm, EmailForwardingCard } from "./EmailForm";
 import { emailRunLabel } from "./email-messages";
 
 const LA_TIME = new Intl.DateTimeFormat("en-US", {
@@ -49,80 +49,59 @@ export function EmailForwardingSection({ data }: { data: EmailForwardingData }) 
   const on = mode === "fake" || mode === "real";
   const live = status && status.status !== "disconnected";
 
+  const details = live ? (
+    <>
+      <p>
+        <strong>On.</strong>{" "}
+        {status.addressCreatedAt
+          ? `Your current address was made ${when(status.addressCreatedAt)}.`
+          : "Your team has no working address right now: rotate to make one."}
+      </p>
+      <p className="muted">
+        Agreed {when(status.consentedAt)} ({status.consentVersion}).
+      </p>
+      {!on && <p className="muted">Email forwarding is switched off for now; nothing new is read.</p>}
+      <details>
+        <summary>How to forward</summary>
+        <ul>
+          <li>Forward a customer thread or a receipt to your address, or add it as BCC when you reply.</li>
+          <li>
+            Gmail, to send one label automatically: Settings, Forwarding and POP/IMAP, add your address. Gmail
+            then sends a confirmation code, which appears on this page. Then make a filter for that one label
+            with &quot;Forward it to&quot; your address. Never forward your whole inbox.
+          </li>
+          <li>
+            At most {INBOUND_EMAIL_CAP_PER_TEAM_DAY} emails a day are read for your team. Mail over the limit is
+            not kept: forward it again the next day.
+          </li>
+        </ul>
+      </details>
+      {confirmations.map((c) => (
+        <GmailConfirmation key={c.id} c={c} />
+      ))}
+    </>
+  ) : on ? (
+    <p>
+      <strong>Not set up.</strong> Your team gets a private email address. Forward customer threads and
+      receipts to it and they become drafts here.
+    </p>
+  ) : (
+    <p>
+      <strong>Not available yet.</strong> Email forwarding is not switched on for the pilot.
+    </p>
+  );
+
   return (
     <section>
       <h2>Email forwarding</h2>
-      {live ? (
-        <div className="card">
-          <p>
-            <strong>On.</strong>{" "}
-            {status.addressCreatedAt
-              ? `Your current address was made ${when(status.addressCreatedAt)}.`
-              : "Your team has no working address right now: rotate to make one."}
-          </p>
-          <p className="muted">
-            Agreed {when(status.consentedAt)} ({status.consentVersion}).
-          </p>
-          {!on && <p className="muted">Email forwarding is switched off for now; nothing new is read.</p>}
-          <details>
-            <summary>How to forward</summary>
-            <ul>
-              <li>Forward a customer thread or a receipt to your address, or add it as BCC when you reply.</li>
-              <li>
-                Gmail, to send one label automatically: Settings, Forwarding and POP/IMAP, add your address. Gmail
-                then sends a confirmation code, which appears on this page. Then make a filter for that one label
-                with &quot;Forward it to&quot; your address. Never forward your whole inbox.
-              </li>
-              <li>
-                At most {INBOUND_EMAIL_CAP_PER_TEAM_DAY} emails a day are read for your team. Mail over the limit is
-                not kept: forward it again the next day.
-              </li>
-            </ul>
-          </details>
-          {confirmations.map((c) => (
-            <div key={c.id} className="notice">
-              <p>
-                <strong>Gmail forwarding confirmation</strong>
-                {c.requester ? <> for {c.requester}</> : null}, received {when(c.receivedAt)}.
-              </p>
-              {c.code && (
-                <p>
-                  Confirmation code: <code>{c.code}</code>
-                </p>
-              )}
-              {c.confirmUrl ? (
-                <p>
-                  <a href={c.confirmUrl} target="_blank" rel="noopener noreferrer nofollow">
-                    Confirm in Gmail
-                  </a>
-                </p>
-              ) : (
-                <p className="muted">
-                  Type the code in Gmail under Settings, Forwarding and POP/IMAP.
-                  {!c.authenticated && " We could not verify this message came from Google, so no link is shown."}
-                </p>
-              )}
-              <DismissConfirmationForm id={c.id} />
-            </div>
-          ))}
-          {on && <EmailRotateForm />}
-          <EmailDisconnectForm />
-        </div>
-      ) : on ? (
-        <div className="card">
-          <p>
-            <strong>Not set up.</strong> Your team gets a private email address. Forward customer threads and
-            receipts to it and they become drafts here.
-          </p>
-          <EmailCreateForm consent={EMAIL_CONSENT_V1} consentVersion={EMAIL_CONSENT_VERSION} />
-        </div>
-      ) : (
-        <div className="card">
-          <p>
-            <strong>Not available yet.</strong> Email forwarding is not switched on for the pilot.
-          </p>
-        </div>
-      )}
+      {/* One client component across both branches: it holds the address the create action returns. */}
+      <EmailForwardingCard
+        live={Boolean(live)}
+        on={on}
+        consent={EMAIL_CONSENT_V1}
+        consentVersion={EMAIL_CONSENT_VERSION}
+        details={details}
+      />
       {runs.length > 0 && (
         <div className="table-wrap">
           <table>
@@ -146,5 +125,45 @@ export function EmailForwardingSection({ data }: { data: EmailForwardingData }) 
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * A Gmail forwarding confirmation. Anyone who learns the team address can make Google send a
+ * genuine confirmation for their own Gmail, so the requesting address is shown in bold with a
+ * warning, and the link only when the message was authenticated (design doc Q23).
+ */
+function GmailConfirmation({ c }: { c: EmailConfirmation }) {
+  return (
+    <div className="notice">
+      <p>
+        <strong>Gmail forwarding confirmation</strong>, received {when(c.receivedAt)}.
+      </p>
+      <p>
+        Requested by: <strong className="address">{c.requester ?? "a Gmail address we could not read"}</strong>
+      </p>
+      <p>
+        <strong>Only confirm if this is your own Gmail address.</strong> Confirming lets that account forward
+        mail here. If you did not just add this address in Gmail, ignore it and remove it.
+      </p>
+      {c.code && (
+        <p>
+          Confirmation code: <code>{c.code}</code>
+        </p>
+      )}
+      {c.confirmUrl && c.authenticated ? (
+        <p>
+          <a href={c.confirmUrl} target="_blank" rel="noopener noreferrer nofollow">
+            Confirm in Gmail
+          </a>
+        </p>
+      ) : (
+        <p className="muted">
+          Type the code in Gmail under Settings, Forwarding and POP/IMAP.
+          {!c.authenticated && " We could not verify this message came from Google, so no link is shown."}
+        </p>
+      )}
+      <DismissConfirmationForm id={c.id} />
+    </div>
   );
 }

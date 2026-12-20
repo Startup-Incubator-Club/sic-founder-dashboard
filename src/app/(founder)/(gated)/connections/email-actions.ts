@@ -32,7 +32,7 @@ export async function createEmailAddressAction(_prev: AddressState, form: FormDa
   const res = await createInboundAddress(ctx, { consentVersion: form.get("consent") });
   if (!res.ok) return { ok: false, message: EMAIL_MESSAGES[res.code] };
   revalidatePath("/connections");
-  return { ok: true, address: res.address, message: "Your address is ready." };
+  return { ok: true, address: res.address, message: "Here is your address." };
 }
 
 export async function rotateEmailAddressAction(_prev: AddressState, form: FormData): Promise<AddressState> {

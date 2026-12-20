@@ -25,6 +25,7 @@ export const EMAIL_RUN_CODES: Record<string, string> = {
   irrelevant: "Not a customer conversation or a receipt; dropped",
   no_drafts: "Read, nothing to draft",
   duplicate: "Already drafted from the same text",
+  address_revoked: "Forwarding was turned off or the address rotated while this was read; nothing drafted",
   too_long: "Too long to read; paste the part that matters by hand",
   empty: "Nothing to read in it",
   resend_rate_limited: "Mail service was busy; forward it again",

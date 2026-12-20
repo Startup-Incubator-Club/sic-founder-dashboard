@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useState, type ReactNode } from "react";
 import type { FormState } from "../log/form-state";
 import {
   createEmailAddressAction,
@@ -20,7 +20,7 @@ function Notice({ state }: { state: FormState }) {
 }
 
 /** The full address, shown once: the hub keeps only a hash of it. */
-export function ShowAddressOnce({ address }: { address: string }) {
+export function ShowAddressOnce({ address, onDone }: { address: string; onDone?: () => void }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="card" role="status">
@@ -44,80 +44,133 @@ export function ShowAddressOnce({ address }: { address: string }) {
         Save it now, in your contacts or mail filter. This is the only time it is shown: we keep only a
         scrambled form of it. If you lose it, rotate to get a new one.
       </p>
+      {onDone && (
+        <p>
+          <button type="button" onClick={onDone}>
+            I&apos;ve saved it
+          </button>
+        </p>
+      )}
     </div>
   );
 }
 
-export function EmailCreateForm({ consent, consentVersion }: { consent: readonly string[]; consentVersion: string }) {
-  const [state, action, pending] = useActionState<AddressState, FormData>(createEmailAddressAction, {});
-  if (state.ok && state.address) return <ShowAddressOnce address={state.address} />;
+type Intent = "create" | "rotate" | "disconnect";
+export type CardState = AddressState & { intent?: Intent };
+
+/**
+ * One action state for the whole card. Create, rotate and disconnect all revalidate /connections,
+ * and the refreshed page swaps the card between its "not set up" and "on" branches in the same
+ * response. Keeping the state here, in a component that stays mounted across both branches, is
+ * what lets the address (returned once, by the action) and the "N drafts deleted" message reach
+ * the screen after the swap.
+ */
+async function runCardAction(_prev: CardState, form: FormData): Promise<CardState> {
+  const intent = form.get("intent");
+  if (intent === "create") return { ...(await createEmailAddressAction({}, form)), intent };
+  if (intent === "rotate") return { ...(await rotateEmailAddressAction({}, form)), intent };
+  if (intent === "disconnect") return { ...(await disconnectEmailAction({}, form)), intent };
+  return { ok: false, message: "That did not look right. Reload the page and try again." };
+}
+
+export function CreateFields({ consent, consentVersion }: { consent: readonly string[]; consentVersion: string }) {
   return (
-    <form action={action} className="form">
-      <fieldset>
-        <legend>Before you create your address</legend>
-        <ul className="consent">
-          {consent.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-        <label className="radio">
-          <input type="checkbox" name="consent" value={consentVersion} required />
-          I have read this and agree.
-        </label>
-      </fieldset>
-      <Notice state={state} />
-      <button type="submit" disabled={pending}>
-        {pending ? "Creating..." : "Create my address"}
-      </button>
-    </form>
+    <fieldset>
+      <legend>Before you create your address</legend>
+      <ul className="consent">
+        {consent.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      <label className="radio">
+        <input type="checkbox" name="consent" value={consentVersion} required />
+        I have read this and agree.
+      </label>
+    </fieldset>
   );
 }
 
-export function EmailRotateForm() {
-  const [state, action, pending] = useActionState<AddressState, FormData>(rotateEmailAddressAction, {});
-  if (state.ok && state.address) {
-    return (
-      <>
-        <Notice state={state} />
-        <ShowAddressOnce address={state.address} />
-      </>
-    );
-  }
-  return (
-    <form action={action} className="form">
-      <p className="muted">
-        Rotating makes a new address and turns the old one off at once. Use it if the address leaked, or if
-        you lost it. Update your forward or filter afterwards.
-      </p>
-      <label className="radio">
-        <input type="checkbox" name="confirm" value="yes" required />
-        Yes, turn off the old address.
-      </label>
-      <Notice state={state} />
-      <button type="submit" disabled={pending}>
-        {pending ? "Rotating..." : "Rotate address"}
-      </button>
-    </form>
-  );
-}
+/**
+ * The email card's forms and their results. `live` and `details` come from the server page;
+ * `details` is the status, help and Gmail confirmations for the current branch.
+ */
+export function EmailForwardingCard({
+  live,
+  on,
+  consent,
+  consentVersion,
+  details,
+}: {
+  live: boolean;
+  on: boolean;
+  consent: readonly string[];
+  consentVersion: string;
+  details: ReactNode;
+}) {
+  const [state, action, pending] = useActionState<CardState, FormData>(runCardAction, {});
+  const [saved, setSaved] = useState<string | null>(null);
+  const fresh = state.ok && state.address && state.address !== saved ? state.address : null;
+  const error = (intent: Intent) => (state.intent === intent && !state.ok ? <Notice state={state} /> : null);
 
-export function EmailDisconnectForm() {
-  const [state, action, pending] = useActionState<FormState, FormData>(disconnectEmailAction, {});
   return (
-    <form action={action} className="form">
-      <p className="muted">
-        Turning off forwarding stops your address at once, deletes the email drafts you have not confirmed
-        and any Gmail confirmation we are holding. Entries you already confirmed stay in your log.
-      </p>
-      <label className="radio">
-        <input type="checkbox" name="confirm" value="yes" required disabled={state.ok === true} />
-        Yes, turn off email forwarding.
-      </label>
-      <Notice state={state} />
-      <button type="submit" disabled={pending || state.ok === true}>
-        {pending ? "Turning off..." : "Turn off email forwarding"}
-      </button>
-    </form>
+    <div className="card">
+      {fresh && (
+        <>
+          <Notice state={state} />
+          <ShowAddressOnce address={fresh} onDone={() => setSaved(fresh)} />
+        </>
+      )}
+      {state.ok && state.intent === "disconnect" && <Notice state={state} />}
+      {details}
+      {live ? (
+        <>
+          {on && (
+            <form action={action} className="form">
+              <input type="hidden" name="intent" value="rotate" />
+              <p className="muted">
+                Rotating makes a new address and turns the old one off at once. Use it if the address leaked, or
+                if you lost it. Update your forward or filter afterwards.
+              </p>
+              <label className="radio">
+                <input type="checkbox" name="confirm" value="yes" required />
+                Yes, turn off the old address.
+              </label>
+              {error("rotate")}
+              <button type="submit" disabled={pending}>
+                {pending && state.intent !== "disconnect" ? "Working..." : "Rotate address"}
+              </button>
+            </form>
+          )}
+          <form action={action} className="form">
+            <input type="hidden" name="intent" value="disconnect" />
+            <p className="muted">
+              Turning off forwarding stops your address at once, deletes the email drafts you have not confirmed
+              and any Gmail confirmation we are holding. Entries you already confirmed stay in your log.
+            </p>
+            <label className="radio">
+              <input type="checkbox" name="confirm" value="yes" required />
+              Yes, turn off email forwarding.
+            </label>
+            {error("disconnect")}
+            <button type="submit" disabled={pending}>
+              {pending ? "Working..." : "Turn off email forwarding"}
+            </button>
+          </form>
+        </>
+      ) : on ? (
+        // Hidden once the address is made, even before the refreshed page arrives.
+        !(state.ok && state.intent === "create") && (
+          <form action={action} className="form">
+            <input type="hidden" name="intent" value="create" />
+            <CreateFields consent={consent} consentVersion={consentVersion} />
+            {error("create")}
+            <button type="submit" disabled={pending}>
+              {pending ? "Creating..." : "Create my address"}
+            </button>
+          </form>
+        )
+      ) : null}
+    </div>
   );
 }
 

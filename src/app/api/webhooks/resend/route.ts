@@ -39,6 +39,28 @@ const PayloadSchema = z.looseObject({
   }),
 });
 
+/**
+ * The body as text, or null once it passes `max` bytes. Reads the stream with a byte counter, so a
+ * chunked body with no Content-Length is cut off at the cap instead of being read whole.
+ */
+async function readCapped(req: Request, max: number): Promise<string | null> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 const notFound = () => new Response(null, { status: 404 });
 const unauthorized = () => new Response(null, { status: 401 });
 
@@ -48,8 +70,8 @@ export async function POST(req: Request): Promise<Response> {
 
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (declared > MAX_BODY_BYTES) return new Response(null, { status: 413 });
-  const raw = await req.text();
-  if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES) return new Response(null, { status: 413 });
+  const raw = await readCapped(req, MAX_BODY_BYTES);
+  if (raw === null) return new Response(null, { status: 413 });
 
   if (!verifySvix(raw, req.headers, process.env.RESEND_INBOUND_WEBHOOK_SECRET)) return unauthorized();
   const svixId = req.headers.get("svix-id")!;

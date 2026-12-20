@@ -17,7 +17,7 @@ import {
   dismissEmailConfirmationAction,
   rotateEmailAddressAction,
 } from "@/app/(founder)/(gated)/connections/email-actions";
-import { EmailCreateForm, ShowAddressOnce } from "@/app/(founder)/(gated)/connections/EmailForm";
+import { EmailForwardingCard, ShowAddressOnce } from "@/app/(founder)/(gated)/connections/EmailForm";
 import { ctxFromClient } from "@/lib/data/ctx";
 import { parseRecipient } from "@/lib/intake/email/address";
 import { EMAIL_CONSENT_V1, EMAIL_CONSENT_VERSION, EMAIL_OTHERS_NOTICE } from "@/lib/intake/email/consent";
@@ -90,7 +90,9 @@ describe("/connections Email forwarding card", { timeout: 60_000 }, () => {
   });
 
   it("the address is shown once: in the action's answer, never on the page, and only its hash is stored", async () => {
-    const address = await create();
+    const r = await createEmailAddressAction({}, form({ consent: EMAIL_CONSENT_VERSION }));
+    expect(r).toMatchObject({ ok: true, message: "Here is your address." });
+    const address = r.address!;
     expect(address).toMatch(/^t-[a-z2-7]{32}@in\.sic\.example$/);
     const page = html(await ConnectionsPage({}));
     expect(page).toContain("<strong>On.</strong>");
@@ -113,7 +115,9 @@ describe("/connections Email forwarding card", { timeout: 60_000 }, () => {
   });
 
   it("the create form lists every consent line", () => {
-    const out = html(<EmailCreateForm consent={EMAIL_CONSENT_V1} consentVersion={EMAIL_CONSENT_VERSION} />);
+    const out = html(
+      <EmailForwardingCard live={false} on consent={EMAIL_CONSENT_V1} consentVersion={EMAIL_CONSENT_VERSION} details={null} />,
+    );
     for (const line of EMAIL_CONSENT_V1) expect(out).toContain(line.replace(/'/g, "&#x27;"));
   });
 
@@ -178,6 +182,10 @@ describe("/connections Email forwarding card", { timeout: 60_000 }, () => {
     expect(page).toContain(`href="${link}"`);
     expect(page.match(/Confirm in Gmail/g)).toHaveLength(1);
     expect(page).toContain("could not verify this message came from Google");
+    // The requesting Gmail address is shown prominently with the warning, on every confirmation.
+    expect(page).toContain('<strong class="address">a@gmail.com</strong>');
+    expect(page).toContain('<strong class="address">b@gmail.com</strong>');
+    expect(page.match(/Only confirm if this is your own Gmail address\./g)).toHaveLength(2);
 
     const id = ins.data!.find((c) => c.confirmation_code === "123456789")!.id;
     expect((await dismissEmailConfirmationAction({}, form({ id }))).ok).toBe(true);

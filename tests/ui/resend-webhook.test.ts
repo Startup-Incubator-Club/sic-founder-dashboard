@@ -170,6 +170,51 @@ describe("POST /api/webhooks/resend", { timeout: 60_000 }, () => {
     expect((await deliver({ raw })).status).toBe(413);
   });
 
+  it("a chunked body with no Content-Length is cut off at 256 KB and answers 413", async () => {
+    let sent = 0;
+    const chunk = new TextEncoder().encode("x".repeat(64 * 1024));
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        // Endless unless the route stops reading: proves the cap, not the end of the stream, stops it.
+        sent += 1;
+        if (sent > 64) c.close();
+        else c.enqueue(chunk);
+      },
+    });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const req = new Request("https://hub.example.test/api/webhooks/resend", {
+      method: "POST",
+      headers: { "svix-id": "msg_big", "svix-timestamp": ts, "svix-signature": "v1,AAAA", "content-type": "application/json" },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    expect(req.headers.get("content-length")).toBeNull();
+    expect((await POST(req)).status).toBe(413);
+    expect(sent).toBeLessThanOrEqual(6);
+    expect(await eventsCount()).toBe(0);
+  });
+
+  it("a chunked body under the cap is read whole and verified", async () => {
+    const raw = payload();
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = "v1," + createHmac("sha256", KEY).update(`msg_chunked.${ts}.${raw}`).digest("base64");
+    const bytes = new TextEncoder().encode(raw);
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(bytes.slice(0, 10));
+        c.enqueue(bytes.slice(10));
+        c.close();
+      },
+    });
+    const req = new Request("https://hub.example.test/api/webhooks/resend", {
+      method: "POST",
+      headers: { "svix-id": "msg_chunked", "svix-timestamp": String(ts), "svix-signature": sig },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    expect((await POST(req)).status).toBe(200);
+  });
+
   it("never logs the body, the address or the secret", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
