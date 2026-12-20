@@ -17,4 +17,14 @@ describe("vercel.json", () => {
     expect(s.schedule.trim().split(/\s+/)).toHaveLength(5);
     expect(existsSync("src/app/api/cron/daily/route.ts")).toBe(true);
   });
+
+  it("intake-sweep targets the intake route with GET, three times a day, Pacific", () => {
+    const s = config.schedules["intake-sweep"];
+    expect(s.path).toBe("/api/cron/intake");
+    expect(s.requestMethod).toBe("GET");
+    expect(s.timezone).toBe("America/Los_Angeles");
+    expect(s.schedule).toBe("0 7,13,19 * * *");
+    expect(s.schedule.trim().split(/\s+/)).toHaveLength(5);
+    expect(existsSync("src/app/api/cron/intake/route.ts")).toBe(true);
+  });
 });
