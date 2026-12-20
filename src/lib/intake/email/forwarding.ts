@@ -8,8 +8,9 @@
  * (0015) have no policies and no client grants by design, so writes to them go through the service
  * role here, and only after `founderTeam()` has checked the session (founder role, own team from
  * team_members through ctx.db, consent on file). The team id always comes from the session, never
- * from input. Reads of the founder's own status, confirmations and sync log, and the deletion of
- * pending drafts on disconnect, go through ctx.db (RLS and security definer functions).
+ * from input. Reads of the founder's own status, confirmations and sync log go through ctx.db (RLS
+ * and security definer functions). Disconnect clears pending email drafts through intake_disconnect
+ * (0015, service role, one transaction); sync log lines are intake_reserve(0, 0) + intake_finish_run.
  *
  * The address's token is returned ONCE, to the founder who made it, and never stored, logged or
  * put in an error message: the database keeps only sha256(token).
@@ -91,12 +92,30 @@ function domainOf(env: NodeJS.ProcessEnv): string | null {
   }
 }
 
+/** A sync log line with no model call: a reservation of 0 calls (always granted), finished at once. */
 async function logRun(teamId: string, code: string): Promise<void> {
-  const now = new Date().toISOString();
-  const { error } = await adminClient()
-    .from("intake_runs")
-    .insert({ team_id: teamId, source: "email", status: "skipped", started_at: now, finished_at: now, error_code: code });
-  if (error) console.error("inbound email: could not write the sync log:", error.code);
+  const db = adminClient();
+  const r = await db.rpc("intake_reserve", { p_team: teamId, p_source: "email", p_sort: 0, p_extract: 0 });
+  const row = (Array.isArray(r.data) ? r.data[0] : r.data) as { run_id: string | null } | undefined;
+  if (r.error || !row?.run_id) {
+    console.error("inbound email: could not write the sync log:", r.error?.code ?? "no run");
+    return;
+  }
+  const f = await db.rpc("intake_finish_run", { p_run: row.run_id, p_status: "skipped", p_items_read: 0, p_error_code: code });
+  if (f.error) console.error("inbound email: could not write the sync log:", f.error.code);
+}
+
+/** The team's live email connection (at most one: partial unique index, 0015), or null. Old rows are history. */
+async function liveConnection(teamId: string): Promise<{ ok: true; id: string | null } | { ok: false }> {
+  const { data, error } = await adminClient()
+    .from("intake_connections")
+    .select("id")
+    .eq("team_id", teamId)
+    .eq("source", "email")
+    .neq("status", "disconnected")
+    .maybeSingle();
+  if (error) return { ok: false };
+  return { ok: true, id: (data?.id as string | undefined) ?? null };
 }
 
 /** A fresh token stored as its hash, as the team's only active address. */
@@ -205,9 +224,9 @@ export async function createInboundAddress(
   if (!domain) return fail("not_configured");
 
   const db = adminClient();
-  const existing = await db.from("intake_connections").select("id, status").eq("team_id", team).eq("source", "email").maybeSingle();
-  if (existing.error) return fail("failed");
-  if (existing.data && existing.data.status !== "disconnected") return fail("already_connected");
+  const existing = await liveConnection(team);
+  if (!existing.ok) return fail("failed");
+  if (existing.id) return fail("already_connected");
 
   // Clear an address left active by an earlier attempt that died half way (older than a minute).
   // A fresher one belongs to a create running right now (a double submit, or a teammate): leave it,
@@ -222,19 +241,16 @@ export async function createInboundAddress(
   const made = await insertAddress(team, ctx.userId);
   if (!made.ok) return fail(made.code === "23505" ? "already_connected" : "failed");
 
-  const consent = {
+  // A NEW row every time: an earlier, disconnected row stays as the consent record (D7). The
+  // partial unique index (one live row per team and source) turns a concurrent create away (23505).
+  const saved = await db.from("intake_connections").insert({
+    team_id: team,
+    source: "email",
     status: "connected",
     consent_version: EMAIL_CONSENT_VERSION,
     consented_by: ctx.userId,
     consented_at: now.toISOString(),
-    revoked_by: null,
-    revoked_at: null,
-    last_error_code: null,
-    settings: {},
-  };
-  const saved = existing.data
-    ? await db.from("intake_connections").update(consent).eq("id", existing.data.id)
-    : await db.from("intake_connections").insert({ team_id: team, source: "email", ...consent });
+  });
   if (saved.error) {
     // Revoke only the address this attempt made, never another one.
     await db
@@ -261,9 +277,9 @@ export async function rotateInboundAddress(ctx: Ctx, deps: EmailDeps = {}): Prom
   const domain = domainOf(env);
   if (!domain) return fail("not_configured");
 
-  const conn = await adminClient().from("intake_connections").select("status").eq("team_id", team).eq("source", "email").maybeSingle();
-  if (conn.error) return fail("failed");
-  if (!conn.data || conn.data.status === "disconnected") return fail("not_connected");
+  const conn = await liveConnection(team);
+  if (!conn.ok) return fail("failed");
+  if (!conn.id) return fail("not_connected");
 
   // Revoke first: the unique index allows one active address, and the old one must die even if
   // making the new one fails (the founder can rotate again).
@@ -299,35 +315,32 @@ export async function disconnectEmail(ctx: Ctx, deps: EmailDeps = {}): Promise<E
   if (!team) return fail("forbidden");
 
   const db = adminClient();
-  const conn = await db.from("intake_connections").select("id, status").eq("team_id", team).eq("source", "email").maybeSingle();
-  if (conn.error) return fail("failed");
-  if (!conn.data || conn.data.status === "disconnected") return fail("not_connected");
+  const conn = await liveConnection(team);
+  if (!conn.ok) return fail("failed");
+  if (!conn.id) return fail("not_connected");
 
   // 1. The address stops working first, so nothing new arrives while the rest is cleared.
   if (!(await revokeActive(team, "disconnected", now))) return fail("failed");
 
-  // 2. Pending email drafts, through the founder's own client (RLS delete policy). Confirmed
-  //    entries and the contentless stubs of resolved drafts stay (design doc Q7).
-  const delDrafts = await ctx.db
-    .from("intake_drafts")
-    .delete({ count: "exact" })
-    .eq("team_id", team)
-    .eq("source", "email")
-    .eq("status", "pending");
-  if (delDrafts.error) return fail("failed");
+  // 2. In one transaction (intake_disconnect, 0015): consent withdrawn (the row is kept as the
+  //    consent record and marked disconnected), pending email drafts and per-item hashes deleted.
+  //    It locks the connection row, so an email still being processed (intake_store_item locks
+  //    the same row) either stored first and is deleted here, or stores nothing afterwards.
+  //    Confirmed entries and the contentless stubs of resolved drafts stay (design doc Q7).
+  //    There is no provider-side webhook per team to remove (one Resend endpoint for the hub).
+  const res = await db.rpc("intake_disconnect", {
+    p_connection: conn.id,
+    p_by: ctx.userId,
+    p_webhook_removed: true,
+    p_at: now.toISOString(),
+  });
+  if (res.error) return fail("failed");
+  if (res.data === null) return fail("not_connected"); // a concurrent disconnect got there first
 
-  // 3. Gmail confirmations and per-item hashes: nothing kept that is no longer needed.
+  // 3. Gmail confirmations: nothing kept that is no longer needed.
   const delConf = await db.from("inbound_confirmations").delete().eq("team_id", team);
   if (delConf.error) return fail("failed");
-  const delItems = await db.from("intake_items").delete().eq("team_id", team).eq("source", "email");
-  if (delItems.error) return fail("failed");
 
-  // 4. Consent withdrawn.
-  const upd = await db
-    .from("intake_connections")
-    .update({ status: "disconnected", revoked_by: ctx.userId, revoked_at: now.toISOString(), last_error_code: null })
-    .eq("id", conn.data.id);
-  if (upd.error) return fail("failed");
   await logRun(team, "disconnected");
-  return { ok: true, draftsDeleted: delDrafts.count ?? 0 };
+  return { ok: true, draftsDeleted: Number(res.data ?? 0) };
 }

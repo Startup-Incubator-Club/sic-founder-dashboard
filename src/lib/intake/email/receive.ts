@@ -5,9 +5,12 @@
  * NEW adminClient() PATH (AGENTS.md rule 1; design doc "New adminClient() paths", pending James's
  * sign-off): runs after the Resend webhook route has verified the Svix signature, with no user
  * session. Finds the team ONLY by the hash of the token in our own recipient address (never from
- * anything else in the message), stores Gmail forwarding confirmations, counts the inbound caps,
- * writes drafts with source "email" (founders may only insert chat/paste drafts, so imported
- * provenance stays unforgeable) and the sync log.
+ * anything else in the message), stores Gmail forwarding confirmations, reserves the email against
+ * the inbound caps and the shared intake caps BEFORE any model call (inbound_email_reserve, 0017,
+ * which calls intake_reserve, 0014: hard under concurrency), stores drafts with source "email" only
+ * through intake_store_item (0015; founders may only insert chat/paste drafts, so imported
+ * provenance stays unforgeable, and a disconnect can never be undone mid-processing) and finishes
+ * the sync log line with intake_finish_run. Lines with no model call are reservations of 0 calls.
  *
  * Everything in the email is untrusted third-party text. It goes to the model only through
  * runExtraction (wrapped as <source_text origin="email">), and only interview and spend drafts whose
@@ -15,10 +18,8 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { llmFromEnv, type LlmClient } from "@/lib/agents/llm";
-import { INBOUND_EMAIL_CAP_GLOBAL_DAY, INBOUND_EMAIL_CAP_PER_TEAM_DAY } from "@/lib/agents/limits";
 import { adminClient } from "@/lib/supabase/admin";
 import type { IntakeKind } from "../extract";
-import { budgetFor } from "../granola/sync";
 import { runExtraction, sourceHash, type RunExtractionResult } from "../pipeline";
 import { bareAddress, hashToken, inboundDomainFromEnv, isInboundToken, parseRecipient } from "./address";
 import { ResendInboundError, type ReceivedEmail, type ResendInboundClient } from "./client";
@@ -44,7 +45,7 @@ export type ReceiveOutcome =
   | "unknown" // not one of our active addresses: dropped, nothing logged
   | "not_configured" // INBOUND_EMAIL_DOMAIN unset
   | "confirmation" // Gmail forwarding confirmation stored, never extracted
-  | "capped" // over today's inbound cap: no model call
+  | "capped" // over today's inbound or shared AI cap: no model call
   | "skipped" // too long, empty, duplicate, irrelevant
   | "drafted"
   | "no_drafts"
@@ -53,7 +54,7 @@ export type ReceiveOutcome =
 export type ReceiveResult = { outcome: ReceiveOutcome; code: string | null; drafts: number; teamId?: string };
 
 type RunLine = {
-  status: "ok" | "error" | "capped" | "skipped";
+  status: "ok" | "error" | "skipped";
   code: string | null;
   itemsRead: number;
   drafts?: number;
@@ -62,25 +63,54 @@ type RunLine = {
   extractCalls?: number;
 };
 
-async function logRun(db: SupabaseClient, teamId: string, started: Date, finished: Date, line: RunLine): Promise<void> {
-  const { error } = await db.from("intake_runs").insert({
-    team_id: teamId,
-    source: "email",
-    status: line.status,
-    started_at: started.toISOString(),
-    finished_at: (finished < started ? started : finished).toISOString(),
-    items_read: line.itemsRead,
-    drafts_made: line.drafts ?? 0,
-    dropped: line.dropped ?? 0,
-    sort_calls: line.sortCalls ?? 0,
-    extract_calls: line.extractCalls ?? 0,
-    error_code: line.code,
+/** Inbound cap refusals (inbound_email_reserve, 0017) and shared cap refusals (intake_reserve, 0014). */
+export type EmailCapRefusal = "email_cap" | "email_cap_global" | "cap_team" | "cap_global";
+const REFUSALS: readonly string[] = ["email_cap", "email_cap_global", "cap_team", "cap_global"];
+
+type Reservation = { ok: true; runId: string } | { ok: false; refused: EmailCapRefusal | null };
+
+/**
+ * Reserves one email's model calls against the inbound caps and the shared intake caps, before any
+ * call. A refusal has already written a 'capped' line. (sort, extract) = (0, 0) skips the inbound
+ * caps: it only opens a log line for an email that makes no model call (intake_reserve always grants it).
+ */
+async function reserve(db: SupabaseClient, teamId: string, sort: number, extract: number): Promise<Reservation> {
+  const { data, error } =
+    sort === 0 && extract === 0
+      ? await db.rpc("intake_reserve", { p_team: teamId, p_source: "email", p_sort: 0, p_extract: 0 })
+      : await db.rpc("inbound_email_reserve", { p_team: teamId, p_sort: sort, p_extract: extract });
+  if (error) {
+    console.error("inbound email: could not reserve:", error.code);
+    return { ok: false, refused: null };
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as { run_id: string | null; refusal: string | null } | undefined;
+  if (row?.refusal && REFUSALS.includes(row.refusal)) return { ok: false, refused: row.refusal as EmailCapRefusal };
+  if (!row?.run_id) return { ok: false, refused: null };
+  return { ok: true, runId: row.run_id };
+}
+
+async function finish(db: SupabaseClient, runId: string, line: RunLine): Promise<void> {
+  const { error } = await db.rpc("intake_finish_run", {
+    p_run: runId,
+    p_status: line.status,
+    p_items_read: line.itemsRead,
+    p_drafts_made: line.drafts ?? 0,
+    p_dropped: line.dropped ?? 0,
+    p_sort_calls: line.sortCalls ?? 0,
+    p_extract_calls: line.extractCalls ?? 0,
+    p_error_code: line.code,
   });
   if (error) console.error("inbound email: could not write the sync log:", error.code);
 }
 
-/** The team whose ACTIVE address the token belongs to, with a live email connection; else null. */
-export async function teamForToken(db: SupabaseClient, token: string): Promise<string | null> {
+/** A sync log line for an email that made no model call: a reservation of 0 calls, finished at once. */
+async function logLine(db: SupabaseClient, teamId: string, line: RunLine): Promise<void> {
+  const r = await reserve(db, teamId, 0, 0);
+  if (r.ok) await finish(db, r.runId, { ...line, sortCalls: 0, extractCalls: 0 });
+}
+
+/** The team and live email connection whose ACTIVE address the token belongs to; else null. */
+export async function connectionForToken(db: SupabaseClient, token: string): Promise<{ teamId: string; connectionId: string } | null> {
   const addr = await db
     .from("inbound_addresses")
     .select("team_id")
@@ -90,17 +120,21 @@ export async function teamForToken(db: SupabaseClient, token: string): Promise<s
   if (addr.error) throw new Error(`Could not look up the address: ${addr.error.code}`);
   if (!addr.data) return null;
   const teamId = addr.data.team_id as string;
-  const conn = await db.from("intake_connections").select("status").eq("team_id", teamId).eq("source", "email").maybeSingle();
+  // At most one live row per team and source (partial unique index, 0015); old rows stay as history.
+  const conn = await db
+    .from("intake_connections")
+    .select("id")
+    .eq("team_id", teamId)
+    .eq("source", "email")
+    .neq("status", "disconnected")
+    .maybeSingle();
   if (conn.error) throw new Error(`Could not read the connection: ${conn.error.code}`);
-  return conn.data && conn.data.status !== "disconnected" ? teamId : null;
+  return conn.data ? { teamId, connectionId: conn.data.id as string } : null;
 }
 
-/** Inbound emails counted today (Pacific) for the team and for all teams (migration 0017). */
-export async function inboundUsage(db: SupabaseClient, teamId: string, now: Date): Promise<{ team: number; global: number }> {
-  const { data, error } = await db.rpc("inbound_email_usage_today", { p_team: teamId, p_at: now.toISOString() });
-  if (error) throw new Error(`Could not read today's inbound usage: ${error.code}`);
-  const row = ((data ?? []) as { team_emails: number; global_emails: number }[])[0];
-  return { team: row?.team_emails ?? 0, global: row?.global_emails ?? 0 };
+/** The team whose ACTIVE address the token belongs to, with a live email connection; else null. */
+export async function teamForToken(db: SupabaseClient, token: string): Promise<string | null> {
+  return (await connectionForToken(db, token))?.teamId ?? null;
 }
 
 function extractionLine(r: RunExtractionResult): RunLine {
@@ -111,7 +145,8 @@ function extractionLine(r: RunExtractionResult): RunLine {
     case "irrelevant":
       return { ...base, status: "skipped", code: "irrelevant" };
     case "capped":
-      return { ...base, status: "capped", code: "cap" };
+      // Not reached: the calls were reserved before runExtraction. Kept for exhaustiveness.
+      return { ...base, status: "skipped", code: "cap_team" };
     case "too_long":
       return { ...base, status: "skipped", code: "too_long" };
     case "empty":
@@ -197,7 +232,6 @@ export async function processInboundEmail(
   const db = deps.db ?? adminClient();
   const env = deps.env ?? process.env;
   const clock = deps.now ?? (() => new Date());
-  const started = clock();
   const out = (outcome: ReceiveOutcome, code: string | null, drafts = 0, teamId?: string): ReceiveResult => ({ outcome, code, drafts, teamId });
 
   let domain: string;
@@ -208,8 +242,9 @@ export async function processInboundEmail(
   }
   const token = parseRecipient(input.recipients, domain);
   if (!token) return out("unknown", null);
-  const teamId = await teamForToken(db, token);
-  if (!teamId) return out("unknown", null);
+  const found = await connectionForToken(db, token);
+  if (!found) return out("unknown", null);
+  const { teamId, connectionId } = found;
 
   // 1. The body (the webhook carries metadata only).
   let email: ReceivedEmail;
@@ -217,7 +252,7 @@ export async function processInboundEmail(
     email = await (deps.client ?? resendInboundFromEnv(env)).getReceivedEmail(input.emailId);
   } catch (e) {
     const code = resendCode(e);
-    await logRun(db, teamId, started, clock(), { status: "error", code, itemsRead: 0 });
+    await logLine(db, teamId, { status: "error", code, itemsRead: 0 });
     return out("error", code, 0, teamId);
   }
   // Belt and braces: every one of our addresses the fetched message names must be this one.
@@ -226,11 +261,12 @@ export async function processInboundEmail(
 
   const plain = email.text ?? (email.html ? htmlToText(decodeHtmlField(email.html)) : "");
 
-  // 2. Gmail's forwarding confirmation: shown on the Connections page, never sent to the model.
+  // 2. Gmail's forwarding confirmation: shown on the Connections page, never sent to the model,
+  //    not counted against the inbound caps (a reservation of 0 calls).
   const confirmation = isGmailForwardingConfirmation(email.from, email.subject, plain, email.authentication);
   if (confirmation) {
     const stored = await storeConfirmation(db, teamId, confirmation, clock());
-    await logRun(db, teamId, started, clock(), {
+    await logLine(db, teamId, {
       status: stored ? "skipped" : "error",
       code: stored ? "gmail_confirmation" : "db_failed",
       itemsRead: stored ? 1 : 0,
@@ -238,104 +274,86 @@ export async function processInboundEmail(
     return out(stored ? "confirmation" : "error", stored ? "gmail_confirmation" : "db_failed", 0, teamId);
   }
 
-  // 3. Inbound caps, before any model call.
-  let usage: { team: number; global: number };
-  try {
-    usage = await inboundUsage(db, teamId, clock());
-  } catch {
+  // 3. Inbound caps and shared intake caps, in one locked step, before any model call. From here
+  //    on the email counts against the inbound caps whatever happens next; an unused sort or
+  //    extract call is freed again when the run is finished with fewer calls.
+  const res = await reserve(db, teamId, 1, 1);
+  if (!res.ok) {
+    if (res.refused) return out("capped", res.refused, 0, teamId);
     return out("error", "db_failed", 0, teamId);
   }
-  if (usage.team >= INBOUND_EMAIL_CAP_PER_TEAM_DAY || usage.global >= INBOUND_EMAIL_CAP_GLOBAL_DAY) {
-    const code = usage.team >= INBOUND_EMAIL_CAP_PER_TEAM_DAY ? "email_cap" : "email_cap_global";
-    await logRun(db, teamId, started, clock(), { status: "capped", code, itemsRead: 1 });
-    return out("capped", code, 0, teamId);
-  }
+  const runId = res.runId;
+  const done = async (line: RunLine, outcome: ReceiveOutcome, drafts = 0): Promise<ReceiveResult> => {
+    await finish(db, runId, line);
+    return out(outcome, line.code, drafts, teamId);
+  };
 
-  // 4. Text for the model; too long is not extracted (the founder pastes the part that matters).
-  const { text, truncated } = toExtractionText({
-    from: email.from,
-    subject: email.subject,
-    date: email.createdAt,
-    text: email.text,
-    html: email.html,
-  });
-  if (truncated) {
-    await logRun(db, teamId, started, clock(), { status: "skipped", code: "too_long", itemsRead: 1 });
-    return out("skipped", "too_long", 0, teamId);
-  }
-  const hash = emailDedupeHash(email);
-  const dup = await db.from("intake_drafts").select("id").eq("team_id", teamId).eq("source_hash", hash).limit(1);
-  if (dup.error) return out("error", "db_failed", 0, teamId);
-  if ((dup.data ?? []).length > 0) {
-    await logRun(db, teamId, started, clock(), { status: "skipped", code: "duplicate", itemsRead: 1 });
-    return out("skipped", "duplicate", 0, teamId);
-  }
-
-  // 5. Model calls, within the shared intake caps (per team and all teams).
-  let budget: { sort: number; extract: number };
   try {
-    budget = await budgetFor(db, teamId, clock());
-  } catch {
-    return out("error", "db_failed", 0, teamId);
-  }
-  let llm: LlmClient;
-  try {
-    llm = deps.llm ?? llmFromEnv();
-  } catch {
-    await logRun(db, teamId, started, clock(), { status: "error", code: "llm_not_configured", itemsRead: 1 });
-    return out("error", "llm_not_configured", 0, teamId);
-  }
-  const r = await runExtraction({
-    llm,
-    origin: "email",
-    text,
-    itemDate: itemDate(email.createdAt, clock()),
-    now: clock(),
-    budget,
-    allowedKinds: EMAIL_KINDS,
-  });
-  const line = extractionLine(r);
-  if (r.status !== "ok") {
-    await logRun(db, teamId, started, clock(), line);
-    const outcome: ReceiveOutcome = r.status === "capped" ? "capped" : r.status === "error" ? "error" : "skipped";
-    return out(outcome, line.code, 0, teamId);
-  }
+    // 4. Text for the model; too long is not extracted (the founder pastes the part that matters).
+    const { text, truncated } = toExtractionText({
+      from: email.from,
+      subject: email.subject,
+      date: email.createdAt,
+      text: email.text,
+      html: email.html,
+    });
+    if (truncated) return await done({ status: "skipped", code: "too_long", itemsRead: 1 }, "skipped");
+    const hash = emailDedupeHash(email);
+    const dup = await db.from("intake_drafts").select("id").eq("team_id", teamId).eq("source_hash", hash).limit(1);
+    if (dup.error) return await done({ status: "error", code: "db_failed", itemsRead: 1 }, "error");
+    if ((dup.data ?? []).length > 0) return await done({ status: "skipped", code: "duplicate", itemsRead: 1 }, "skipped");
 
-  // 6. The model calls can take tens of seconds. If the founder turned forwarding off or rotated
-  //    the address meanwhile, write nothing: disconnect promised the email drafts are gone (D7).
-  let stillOurs: boolean;
-  try {
-    stillOurs = (await teamForToken(db, token)) === teamId;
-  } catch {
-    stillOurs = false;
-  }
-  if (!stillOurs) {
-    await logRun(db, teamId, started, clock(), { ...line, status: "skipped", code: "address_revoked", drafts: 0 });
-    return out("skipped", "address_revoked", 0, teamId);
-  }
-
-  // 7. Drafts, service role, source email, keyed by the Resend email id.
-  if (r.drafts.length > 0) {
-    const ins = await db.from("intake_drafts").upsert(
-      r.drafts.map((d) => ({
-        team_id: teamId,
-        kind: d.kind,
-        source: "email",
-        source_item_id: email.id,
-        ordinal: d.ordinal,
-        source_hash: hash,
-        proposed: d.fields,
-        quotes: d.quotes,
-        created_by: null,
-      })),
-      { onConflict: "team_id,source,source_item_id,kind,ordinal", ignoreDuplicates: true },
-    );
-    if (ins.error) {
-      const code = ins.error.code === "54000" ? "inbox_full" : "db_failed";
-      await logRun(db, teamId, started, clock(), { ...line, status: "error", code, drafts: 0 });
-      return out("error", code, 0, teamId);
+    // 5. Model calls: one sort and one extract, reserved above.
+    let llm: LlmClient;
+    try {
+      llm = deps.llm ?? llmFromEnv();
+    } catch {
+      return await done({ status: "error", code: "llm_not_configured", itemsRead: 1 }, "error");
     }
+    const r = await runExtraction({
+      llm,
+      origin: "email",
+      text,
+      itemDate: itemDate(email.createdAt, clock()),
+      now: clock(),
+      budget: { sort: 1, extract: 1 },
+      allowedKinds: EMAIL_KINDS,
+    });
+    const line = extractionLine(r);
+    if (r.status !== "ok") return await done(line, r.status === "error" ? "error" : "skipped");
+
+    // 6. The model calls can take tens of seconds. If the founder turned forwarding off or rotated
+    //    the address meanwhile, write nothing: disconnect promised the email drafts are gone (D7).
+    const revoked = { ...line, status: "skipped" as const, code: "address_revoked", drafts: 0 };
+    let stillOurs: boolean;
+    try {
+      stillOurs = (await connectionForToken(db, token))?.connectionId === connectionId;
+    } catch {
+      stillOurs = false;
+    }
+    if (!stillOurs) return await done(revoked, "skipped");
+
+    // 7. Drafts, through intake_store_item (0015): it locks the live connection row, so a
+    //    disconnect either happened first (nothing stored) or waits and then deletes them.
+    if (r.drafts.length > 0) {
+      const { data, error } = await db.rpc("intake_store_item", {
+        p_connection: connectionId,
+        p_item: email.id,
+        p_hash: hash,
+        p_drafts: r.drafts.map((d) => ({ kind: d.kind, ordinal: d.ordinal, proposed: d.fields, quotes: d.quotes, flags: d.flags })),
+        p_replace_pending: false,
+      });
+      if (error) {
+        const code = error.code === "54000" ? "inbox_full" : "db_failed";
+        return await done({ ...line, status: "error", code, drafts: 0 }, "error");
+      }
+      const row = (Array.isArray(data) ? data[0] : data) as { stored: boolean; inserted: number } | undefined;
+      if (row?.stored !== true) return await done(revoked, "skipped");
+    }
+    return r.drafts.length > 0 ? await done(line, "drafted", r.drafts.length) : await done(line, "no_drafts");
+  } catch (e) {
+    // Unexpected (a database call threw): close the line so it stops counting as "running".
+    await finish(db, runId, { status: "error", code: "failed", itemsRead: 1 });
+    throw e;
   }
-  await logRun(db, teamId, started, clock(), line);
-  return r.drafts.length > 0 ? out("drafted", null, r.drafts.length, teamId) : out("no_drafts", line.code, 0, teamId);
 }

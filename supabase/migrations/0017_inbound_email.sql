@@ -1,9 +1,10 @@
 -- 0017: evidence intake, P5: email forwarding. Per-team private inbound addresses
 -- (only a hash of the token is stored), Gmail forwarding-confirmation messages for the
--- Connections page, and the inbound-email counter for the caps.
+-- Connections page, and the inbound email caps: their values, the counter, and a
+-- locked reservation that checks them together with the shared intake caps.
 --
--- Independent of 0016 (P4, GitHub): uses only 0014 (intake_runs, intake_drafts) and
--- 0015 (intake_connections, intake_webhook_events), and adds nothing either touches.
+-- Independent of 0016 (P4, GitHub): uses only 0014 (intake_runs, intake_reserve,
+-- intake_is_service) and 0015 (intake_connections), and changes nothing in either.
 --
 -- Rules (design doc 2026-12-20-evidence-intake-design.md, "Email forwarding (P5)",
 -- "Caps", "Secrets (D8)", "Consent per source (D7)", "New adminClient() paths"):
@@ -128,12 +129,31 @@ revoke execute on function inbound_confirmation_list(uuid) from public, anon;
 grant execute on function inbound_confirmation_list(uuid) to authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
--- inbound_email_usage_today(p_team, p_at): inbound emails processed in the Pacific day
--- containing p_at, for this team and for all teams (INBOUND_EMAIL_CAP_PER_TEAM_DAY,
--- INBOUND_EMAIL_CAP_GLOBAL_DAY). Counted from the sync log: one email run with
--- items_read > 0 per email received for a known address. Runs refused for the cap and
--- Gmail confirmations (no model call) do not count. Service role only: a founder has no
--- business knowing the cohort's usage.
+-- inbound_email_caps(): the two inbound email caps, in one place (callers never pass
+-- a cap). src/lib/agents/limits.ts mirrors them (INBOUND_EMAIL_CAP_PER_TEAM_DAY,
+-- INBOUND_EMAIL_CAP_GLOBAL_DAY) for what the app shows; tests/db/inbound.test.ts fails
+-- if the two differ. AGENTS.md: check with James before raising them.
+-- ---------------------------------------------------------------------------
+
+create function inbound_email_caps()
+returns table (team_day int, global_day int)
+language sql
+immutable
+set search_path = public
+as $$
+  select 5, 30
+$$;
+
+-- ---------------------------------------------------------------------------
+-- inbound_email_usage_today(p_team, p_at): inbound emails counted in the Pacific day
+-- containing p_at, for this team and for all teams. Counted from the sync log
+-- (intake_runs, source 'email'):
+--   * a run still 'running' that reserved model calls (an email being read right now,
+--     or one whose processing died: it keeps counting, like intake_runs_today);
+--   * a finished run with items_read > 0 (one email read for a known address).
+-- Not counted: runs refused by a cap ('capped'), Gmail confirmations (no model call),
+-- and lines that read no email (connected, rotated, disconnected: items_read 0).
+-- Service role only: a founder has no business knowing the cohort's usage.
 -- ---------------------------------------------------------------------------
 
 create function inbound_email_usage_today(p_team uuid, p_at timestamptz default now())
@@ -151,9 +171,12 @@ as $$
     select r.team_id
     from public.intake_runs r, day
     where r.source = 'email'
-      and r.items_read > 0
-      and r.status <> 'capped'
-      and r.error_code is distinct from 'gmail_confirmation'
+      and (
+        (r.status = 'running' and (r.sort_reserved > 0 or r.extract_reserved > 0))
+        or (r.status not in ('running', 'capped')
+            and r.items_read > 0
+            and r.error_code is distinct from 'gmail_confirmation')
+      )
       and r.started_at >= day.lo
       and r.started_at < day.hi
   )
@@ -161,5 +184,65 @@ as $$
   from counted
 $$;
 
+revoke execute on function inbound_email_caps() from public, anon, authenticated;
+grant execute on function inbound_email_caps() to service_role;
 revoke execute on function inbound_email_usage_today(uuid, timestamptz) from public, anon, authenticated;
 grant execute on function inbound_email_usage_today(uuid, timestamptz) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- inbound_email_reserve(p_team, p_sort, p_extract): the inbound caps AND the shared
+-- intake caps, in one step, BEFORE any model call for one email. Returns one row:
+--   (run_id, null)               reserved: a 'running' email row (it counts against the
+--                                inbound caps from now on); finish it with
+--                                intake_finish_run(run_id, ...)
+--   (null, 'email_cap')          over INBOUND_EMAIL_CAP_PER_TEAM_DAY
+--   (null, 'email_cap_global')   over INBOUND_EMAIL_CAP_GLOBAL_DAY
+--   (null, 'cap_team' | 'cap_global')  refused by intake_reserve (0014)
+-- Every refusal has already written one 'capped' log row. Hard under concurrency:
+-- callers queue on an advisory lock taken BEFORE intake_reserve's own (team, then
+-- global) locks, and nothing else takes this lock, so the order is always the same and
+-- two reservations never deadlock. Service role only (the Resend webhook processor).
+-- ---------------------------------------------------------------------------
+
+create function inbound_email_reserve(p_team uuid, p_sort int, p_extract int)
+returns table (run_id uuid, refusal text)
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+#variable_conflict use_column
+declare
+  c record;
+  u record;
+  v_refusal text;
+begin
+  if not public.intake_is_service() then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  if p_team is null then
+    raise exception 'team required' using errcode = '22023';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('inbound_email_reserve'), 0);
+
+  select * into c from public.inbound_email_caps();
+  select * into u from public.inbound_email_usage_today(p_team, now());
+  if u.team_emails >= c.team_day then
+    v_refusal := 'email_cap';
+  elsif u.global_emails >= c.global_day then
+    v_refusal := 'email_cap_global';
+  end if;
+
+  if v_refusal is not null then
+    insert into public.intake_runs (team_id, source, status, items_read, error_code, finished_at)
+      values (p_team, 'email', 'capped', 1, v_refusal, now());
+    return query select null::uuid, v_refusal;
+    return;
+  end if;
+
+  return query select r.run_id, r.refusal from public.intake_reserve(p_team, 'email', p_sort, p_extract) r;
+end;
+$$;
+
+revoke execute on function inbound_email_reserve(uuid, int, int) from public, anon, authenticated;
+grant execute on function inbound_email_reserve(uuid, int, int) to service_role;

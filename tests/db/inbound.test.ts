@@ -1,5 +1,6 @@
 import { createClient, type PostgrestError, type SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it } from "vitest";
+import { INBOUND_EMAIL_CAP_GLOBAL_DAY, INBOUND_EMAIL_CAP_PER_TEAM_DAY } from "@/lib/agents/limits";
 import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
 
 // Migration 0017: inbound_addresses, inbound_confirmations (service role only),
@@ -183,6 +184,65 @@ describe("inbound email tables (0017)", { timeout: 60_000 }, () => {
 
     const c = await asUser(founderA);
     expectCode((await c.rpc("inbound_email_usage_today", { p_team: teamA })).error, PERMISSION_DENIED);
+  });
+
+  it("inbound_email_usage_today counts email runs still running with reserved calls, not 0-call lines", async () => {
+    const admin = adminClient();
+    const ins = await admin.from("intake_runs").insert([
+      { team_id: teamA, source: "email", status: "running", sort_reserved: 1, extract_reserved: 1 },
+      { team_id: teamA, source: "email", status: "running", sort_reserved: 0, extract_reserved: 0 },
+    ]);
+    expect(ins.error).toBeNull();
+    const { data } = await admin.rpc("inbound_email_usage_today", { p_team: teamA });
+    expect((data as unknown[])[0]).toEqual({ team_emails: 1, global_emails: 1 });
+  });
+
+  it("the inbound caps in SQL (inbound_email_caps) and in src/lib/agents/limits.ts agree; service role only", async () => {
+    const { data, error } = await adminClient().rpc("inbound_email_caps");
+    expect(error).toBeNull();
+    expect((data as unknown[])[0]).toEqual({ team_day: INBOUND_EMAIL_CAP_PER_TEAM_DAY, global_day: INBOUND_EMAIL_CAP_GLOBAL_DAY });
+    const c = await asUser(founderA);
+    expectCode((await c.rpc("inbound_email_caps")).error, PERMISSION_DENIED);
+  });
+
+  it("inbound_email_reserve: service role only; grants a running email row with the calls reserved", async () => {
+    const c = await asUser(founderA);
+    expectCode((await c.rpc("inbound_email_reserve", { p_team: teamA, p_sort: 1, p_extract: 1 })).error, PERMISSION_DENIED);
+    expectCode((await anonClient().rpc("inbound_email_reserve", { p_team: teamA, p_sort: 1, p_extract: 1 })).error, PERMISSION_DENIED);
+    const admin = adminClient();
+    const { data, error } = await admin.rpc("inbound_email_reserve", { p_team: teamA, p_sort: 1, p_extract: 1 });
+    expect(error).toBeNull();
+    const row = (data as { run_id: string | null; refusal: string | null }[])[0];
+    expect(row.refusal).toBeNull();
+    const run = await admin.from("intake_runs").select("*").eq("id", row.run_id!).single();
+    expect(run.data).toMatchObject({ team_id: teamA, source: "email", status: "running", sort_reserved: 1, extract_reserved: 1 });
+  });
+
+  it("inbound_email_reserve: parallel calls stop at exactly the per-team cap, each refusal writes one capped line", async () => {
+    const admin = adminClient();
+    const n = INBOUND_EMAIL_CAP_PER_TEAM_DAY + 3;
+    const results = await Promise.all(
+      Array.from({ length: n }, () => admin.rpc("inbound_email_reserve", { p_team: teamA, p_sort: 1, p_extract: 1 })),
+    );
+    const rows = results.map((r) => {
+      expect(r.error).toBeNull();
+      return (r.data as { run_id: string | null; refusal: string | null }[])[0];
+    });
+    expect(rows.filter((r) => r.run_id)).toHaveLength(INBOUND_EMAIL_CAP_PER_TEAM_DAY);
+    expect(rows.filter((r) => r.refusal === "email_cap")).toHaveLength(n - INBOUND_EMAIL_CAP_PER_TEAM_DAY);
+    const capped = await admin.from("intake_runs").select("error_code").eq("team_id", teamA).eq("status", "capped");
+    expect(capped.data).toHaveLength(n - INBOUND_EMAIL_CAP_PER_TEAM_DAY);
+  });
+
+  it("inbound_email_reserve: refuses at the global cap with email_cap_global", async () => {
+    const admin = adminClient();
+    const now = new Date().toISOString();
+    const rows = Array.from({ length: INBOUND_EMAIL_CAP_GLOBAL_DAY }, () => ({
+      team_id: teamB, source: "email", status: "ok", items_read: 1, started_at: now,
+    }));
+    expect((await admin.from("intake_runs").insert(rows)).error).toBeNull();
+    const { data } = await admin.rpc("inbound_email_reserve", { p_team: teamA, p_sort: 1, p_extract: 1 });
+    expect((data as unknown[])[0]).toEqual({ run_id: null, refusal: "email_cap_global" });
   });
 
   it("deleting a team cascades its addresses and confirmations", async () => {

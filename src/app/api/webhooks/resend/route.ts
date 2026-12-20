@@ -77,11 +77,20 @@ export async function POST(req: Request): Promise<Response> {
   const svixId = req.headers.get("svix-id")!;
 
   // Replay protection: the first delivery of an id wins.
-  const seen = await adminClient().from("intake_webhook_events").insert({ source: "email", event_id: svixId.slice(0, 200) });
+  // svix-id is unique across the hub (one Resend endpoint), so connection_id is null; the unique key
+  // (source, connection_id, event_id) treats nulls as equal, so a replay is still caught (0015).
+  const db = adminClient();
+  const eventId = svixId.slice(0, 200);
+  const seen = await db.from("intake_webhook_events").insert({ source: "email", connection_id: null, event_id: eventId });
   if (seen.error) {
     if (seen.error.code === "23505") return Response.json({ ok: true, duplicate: true });
     return new Response(null, { status: 500 });
   }
+  /** Processing failed: forget the delivery id, so a replay from Resend's dashboard (same svix-id) is processed. */
+  const release = async (): Promise<void> => {
+    const undo = await db.from("intake_webhook_events").delete().eq("source", "email").is("connection_id", null).eq("event_id", eventId);
+    if (undo.error) console.error("resend webhook: could not release the delivery id:", undo.error.code);
+  };
 
   let payload: z.infer<typeof PayloadSchema>;
   try {
@@ -95,9 +104,11 @@ export async function POST(req: Request): Promise<Response> {
   const recipients = [...(payload.data.to ?? []), ...(payload.data.received_for ?? [])];
   after(async () => {
     try {
-      await processInboundEmail({ emailId, recipients });
+      const r = await processInboundEmail({ emailId, recipients });
+      if (r.outcome === "error") await release();
     } catch (e) {
       console.error("resend webhook: processing failed:", e instanceof Error ? e.name : "unknown");
+      await release();
     }
   });
   // Same answer whether or not the address is ours.

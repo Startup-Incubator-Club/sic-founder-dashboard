@@ -9,7 +9,7 @@ import type { LlmClient } from "@/lib/agents/llm";
 import type { ReceivedEmail } from "@/lib/intake/email/client";
 import { adminClient, resetDb } from "../db/helpers";
 import { recordingLlm } from "../agents/fakeIntakeLlm";
-import { draftsOf, makeTeam, runsOf, type TeamSetup } from "./granolaFixtures";
+import { draftsOf, kindAwareLlm, makeTeam, runsOf, type TeamSetup } from "./granolaFixtures";
 
 /** P5: one forwarded email from webhook to drafts. Fake Resend client and fake model only. */
 
@@ -303,6 +303,42 @@ describe("processInboundEmail", { timeout: 60_000 }, () => {
     expect(llm.calls).toBe(0);
   });
 
+  it(`parallel emails for one team: exactly ${INBOUND_EMAIL_CAP_PER_TEAM_DAY} are read, the rest are capped with no model call`, async () => {
+    const extra = 3;
+    const llm = kindAwareLlm({ extract: EXTRACT_CUSTOMER });
+    const mails = Array.from({ length: INBOUND_EMAIL_CAP_PER_TEAM_DAY + extra }, (_, i) => email({ text: `${CUSTOMER_TEXT}\nRef ${i}` }));
+    const results = await Promise.all(mails.map((m) => deliver(m, llm as unknown as LlmClient)));
+    expect(results.filter((r) => r.outcome === "drafted")).toHaveLength(INBOUND_EMAIL_CAP_PER_TEAM_DAY);
+    expect(results.filter((r) => r.outcome === "capped" && r.code === "email_cap")).toHaveLength(extra);
+    expect(llm.extracts).toBe(INBOUND_EMAIL_CAP_PER_TEAM_DAY);
+    const runs = await runsOf(team.teamId);
+    expect(runs.some((r) => r.status === "running")).toBe(false);
+    expect(runs.filter((r) => r.status === "capped")).toHaveLength(extra);
+    const usage = await admin.rpc("inbound_email_usage_today", { p_team: team.teamId });
+    expect((usage.data as { team_emails: number }[])[0].team_emails).toBe(INBOUND_EMAIL_CAP_PER_TEAM_DAY);
+  });
+
+  it("an email over the shared AI cap is capped by intake_reserve, with no model call", async () => {
+    // The team's extract allowance is used up by other sources today (reserved and still running).
+    await admin.from("intake_runs").insert({ team_id: team.teamId, source: "granola", status: "running", extract_reserved: 10 });
+    const llm = recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]);
+    const r = await deliver(email(), llm);
+    expect(r).toMatchObject({ outcome: "capped", code: "cap_team" });
+    expect(llm.calls).toBe(0);
+    expect((await runsOf(team.teamId)).filter((x) => x.source === "email" && x.status === "capped")).toHaveLength(1);
+  });
+
+  it("a duplicate or too-long email frees the calls it reserved", async () => {
+    const llm = recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]);
+    const first = email();
+    expect((await deliver(first, llm)).outcome).toBe("drafted");
+    expect((await deliver(email({ text: first.text }), llm)).code).toBe("duplicate");
+    const line = (await runsOf(team.teamId)).find((x) => x.error_code === "duplicate");
+    expect(line).toMatchObject({ status: "skipped", sort_reserved: 1, extract_reserved: 1, sort_calls: 0, extract_calls: 0 });
+    const usage = await admin.rpc("intake_usage_today", { p_team: team.teamId });
+    expect((usage.data as { extract_calls: number }[])[0].extract_calls).toBe(1);
+  });
+
   it("yesterday's emails do not count against today's cap", async () => {
     const yesterday = new Date(Date.now() - 2 * 86_400_000).toISOString();
     for (let i = 0; i < INBOUND_EMAIL_CAP_PER_TEAM_DAY; i++) {
@@ -355,6 +391,39 @@ describe("processInboundEmail", { timeout: 60_000 }, () => {
     // The model calls still count towards the caps.
     const line = (await runsOf(team.teamId)).find((x) => x.error_code === "address_revoked");
     expect(line).toMatchObject({ status: "skipped", drafts_made: 0, sort_calls: 1, extract_calls: 1 });
+  });
+
+  it("a disconnect that lands between the address check and the store wins: intake_store_item stores nothing", async () => {
+    const inner = recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]);
+    // Mark the connection disconnected directly (address still active), so only the row lock in
+    // intake_store_item can stop the drafts.
+    const llm = {
+      async complete(args: Parameters<LlmClient["complete"]>[0]) {
+        const res = await inner.complete(args);
+        if (inner.calls === 2) {
+          const live = await admin.from("intake_connections").select("id").eq("team_id", team.teamId).eq("source", "email").neq("status", "disconnected").single();
+          await admin.rpc("intake_disconnect", { p_connection: live.data!.id, p_by: null, p_webhook_removed: true });
+        }
+        return res;
+      },
+    } as LlmClient;
+    const r = await deliver(email(), llm);
+    expect(r).toMatchObject({ outcome: "skipped", code: "address_revoked", drafts: 0 });
+    expect(await draftsOf(team.teamId)).toHaveLength(0);
+  });
+
+  it("disconnect keeps the old connection row as history; reconnecting adds a new live row", async () => {
+    const d = await disconnectEmail(team.ctx);
+    expect(d.ok).toBe(true);
+    const again = await createInboundAddress(team.ctx, { consentVersion: EMAIL_CONSENT_VERSION });
+    if (!again.ok) throw new Error(again.code);
+    address = again.address;
+    const { data: rows } = await admin.from("intake_connections").select("status, revoked_at").eq("team_id", team.teamId).eq("source", "email").order("created_at");
+    expect(rows!.map((x) => x.status)).toEqual(["disconnected", "connected"]);
+    expect(rows![0].revoked_at).not.toBeNull();
+    const { data: status } = await team.ctx.db.rpc("intake_connection_status", { p_team: team.teamId });
+    expect((status as { source: string; status: string }[]).find((x) => x.source === "email")!.status).toBe("connected");
+    expect((await deliver(email(), recordingLlm([SORT_CUSTOMER, EXTRACT_CUSTOMER]))).outcome).toBe("drafted");
   });
 
   it("an email in flight when the founder rotates the address writes no drafts", async () => {

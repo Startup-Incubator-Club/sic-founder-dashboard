@@ -11,6 +11,7 @@ vi.mock("@/lib/agents/llm", async (importOriginal) => {
 import { llmFromEnv } from "@/lib/agents/llm";
 import { POST } from "@/app/api/webhooks/resend/route";
 import { EMAIL_CONSENT_VERSION } from "@/lib/intake/email/consent";
+import { ResendInboundError } from "@/lib/intake/email/client";
 import { FakeResendInboundClient, fakeReceivedEmail } from "@/lib/intake/email/fake";
 import { createInboundAddress } from "@/lib/intake/email/forwarding";
 import { setFakeResendInbound } from "@/lib/intake/email/fromEnv";
@@ -133,6 +134,18 @@ describe("POST /api/webhooks/resend", { timeout: 60_000 }, () => {
     expect(await again.json()).toMatchObject({ duplicate: true });
     await flush();
     expect(resend.calls).toHaveLength(1);
+    expect(await draftsOf(team.teamId)).toHaveLength(1);
+    expect(await eventsCount()).toBe(1);
+  });
+
+  it("a failed processing releases the svix-id, so a replay of the same delivery is processed", async () => {
+    vi.spyOn(resend, "getReceivedEmail").mockRejectedValueOnce(new ResendInboundError("timeout", 0, "timed out"));
+    expect((await deliver()).status).toBe(200);
+    await flush();
+    expect(await eventsCount()).toBe(0);
+    expect((await runsOf(team.teamId)).some((r) => r.error_code === "resend_timeout")).toBe(true);
+    expect(await (await deliver()).json()).toEqual({ ok: true });
+    await flush();
     expect(await draftsOf(team.teamId)).toHaveLength(1);
     expect(await eventsCount()).toBe(1);
   });
