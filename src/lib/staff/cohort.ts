@@ -1,4 +1,5 @@
 import type { Ctx } from "@/lib/data/ctx";
+import { githubLastActiveOn } from "@/lib/data/github";
 import { getTeamData } from "@/lib/data/teamData";
 import type { NudgeRow } from "@/lib/data/types";
 import { checklist } from "@/lib/gates/checklist";
@@ -39,11 +40,14 @@ export async function cohortRows(ctx: Ctx, now: Date = new Date()): Promise<Coho
 
   const rows: CohortRow[] = [];
   for (const { id } of teams.data ?? []) {
-    const data = await getTeamData(ctx, id as string, "cohort_summary");
-    const [open, nudges] = await Promise.all([
-      openSubmissionTeams(ctx.db, [data.team.id]),
-      activeNudges(ctx.db, [data.team.id]),
+    const teamData = await getTeamData(ctx, id as string, "cohort_summary");
+    // Read after the cohort_summary audit; RLS returns GitHub counts only when the founder shares them.
+    const [open, nudges, githubLast] = await Promise.all([
+      openSubmissionTeams(ctx.db, [teamData.team.id]),
+      activeNudges(ctx.db, [teamData.team.id]),
+      githubLastActiveOn(ctx.db, teamData.team.id),
     ]);
+    const data = { ...teamData, githubLastActiveOn: githubLast };
     const weeks = deriveSnapshot(data).interviewsPerWeek;
     const next = data.team.tier + 1;
     const top = next > 5;

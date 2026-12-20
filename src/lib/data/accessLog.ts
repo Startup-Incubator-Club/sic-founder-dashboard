@@ -12,6 +12,8 @@ export function accessWhat(what: string): string {
       return "Saw the team in the cohort overview and meeting list";
     case "meeting_digest":
       return "Was named in the daily meeting email";
+    case "github_counts":
+      return "Saw the team's GitHub weekly numbers";
     case "gate_snapshot":
       return "Reviewed the gate submission";
     default:

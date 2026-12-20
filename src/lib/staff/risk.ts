@@ -8,12 +8,26 @@ export const STALLED_AFTER_DAYS = 14;
 /** Fewer interviews than this, or no experiment with data, = thin data. */
 export const MIN_INTERVIEWS = 5;
 
+/**
+ * GitHub activity (a merged pull request, production deployment or closed issue on a Pacific
+ * date, from github_weekly_counts.last_active_on) counts as activity for "stalled". PENDING
+ * JAMES (design doc open question 16): the doc recommends counting it. Only counts the founder
+ * shares with staff reach this rule, so founders, staff and the cron see the same signal.
+ */
+export const GITHUB_COUNTS_AS_ACTIVITY = true;
+
 const DAY = 86_400_000;
 
 export type Risk = "ok" | "stalled" | "thin_data";
 
-export function newestActivity(data: TeamData): number | null {
+/** TeamData plus the newest GitHub active day, when the caller loaded it (src/lib/data/github.ts). */
+export type RiskInput = TeamData & { githubLastActiveOn?: string | null };
+
+export function newestActivity(data: RiskInput): number | null {
+  const github =
+    GITHUB_COUNTS_AS_ACTIVITY && data.githubLastActiveOn ? [Date.parse(data.githubLastActiveOn)] : [];
   const times = [
+    ...github,
     ...data.interviews.map((i) => Date.parse(i.held_on)),
     ...data.experiments.map((e) => Date.parse(e.created_at)),
     ...data.metrics.map((m) => Date.parse(m.period_start)),
@@ -22,7 +36,7 @@ export function newestActivity(data: TeamData): number | null {
   return times.length === 0 ? null : Math.max(...times);
 }
 
-export function riskOf(data: TeamData, now: Date): Risk {
+export function riskOf(data: RiskInput, now: Date): Risk {
   const newest = newestActivity(data);
   if (newest === null) return "thin_data";
   if (now.getTime() - newest > STALLED_AFTER_DAYS * DAY) return "stalled";

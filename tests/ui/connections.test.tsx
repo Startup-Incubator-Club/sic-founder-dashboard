@@ -71,7 +71,7 @@ describe("consent text", () => {
 
 describe("/connections page", { timeout: 60_000 }, () => {
   it("not connected: a password field for the key, the plan note, and the paste-in fallback", async () => {
-    const page = html(await ConnectionsPage());
+    const page = html(await ConnectionsPage({}));
     expect(page).toContain("<h1>Connections</h1>");
     expect(page).toContain("Not connected.");
     expect(page).toMatch(/<input type="password"[^>]*name="apiKey"/);
@@ -82,7 +82,7 @@ describe("/connections page", { timeout: 60_000 }, () => {
 
   it("GRANOLA_MODE off: no connect form, the fallback is still offered", async () => {
     vi.stubEnv("GRANOLA_MODE", "");
-    const page = html(await ConnectionsPage());
+    const page = html(await ConnectionsPage({}));
     expect(page).toContain("Not available yet.");
     expect(page).not.toContain('name="apiKey"');
     expect(page).toContain('href="/inbox"');
@@ -91,7 +91,7 @@ describe("/connections page", { timeout: 60_000 }, () => {
   it("connected: status, folder and disconnect, and never the key, the secret or the cursor", async () => {
     expect((await connectGranolaAction({}, connectForm())).ok).toBe(true);
     const hook = [...fake.webhooks.values()][0];
-    const page = html(await ConnectionsPage());
+    const page = html(await ConnectionsPage({}));
     expect(page).toContain("Connected");
     expect(page).toContain("Interviews");
     expect(page).toContain("Disconnect Granola");
@@ -116,7 +116,7 @@ describe("/connections page", { timeout: 60_000 }, () => {
     });
     await admin.from("intake_runs").insert({ team_id: team.teamId, source: "granola", status: "capped", error_code: "cap" });
     await admin.from("intake_runs").insert({ team_id: team.teamId, source: "chat", status: "ok", items_read: 9 });
-    const page = html(await ConnectionsPage());
+    const page = html(await ConnectionsPage({}));
     expect(page).toContain("<th>When</th><th>What happened</th><th>Items read</th><th>Drafts made</th>");
     expect(page).toContain("Dec 18, 11:30 AM"); // Pacific
     expect(page).toContain("<td>Read</td><td>1</td><td>2</td>");
@@ -129,7 +129,7 @@ describe("/connections page", { timeout: 60_000 }, () => {
     vi.mocked(getCtx).mockResolvedValue(other.ctx);
     expect((await connectGranolaAction({}, connectForm())).ok).toBe(true);
     vi.mocked(getCtx).mockResolvedValue(team.ctx);
-    const page = html(await ConnectionsPage());
+    const page = html(await ConnectionsPage({}));
     expect(page).toContain("Not connected.");
     expect(page).toContain("Nothing read from Granola yet.");
   });
@@ -137,9 +137,9 @@ describe("/connections page", { timeout: 60_000 }, () => {
   it("staff are sent to /staff and signed-out visitors to /login", async () => {
     const staff = await createTestUser("staff");
     vi.mocked(getCtx).mockResolvedValue(await ctxFromClient(await asUser(staff.id)));
-    await expect(ConnectionsPage()).rejects.toThrow("REDIRECT:/staff");
+    await expect(ConnectionsPage({})).rejects.toThrow("REDIRECT:/staff");
     vi.mocked(getCtx).mockResolvedValue(null);
-    await expect(ConnectionsPage()).rejects.toThrow("REDIRECT:/login");
+    await expect(ConnectionsPage({})).rejects.toThrow("REDIRECT:/login");
   });
 
   it("the founder nav links to Connections", async () => {

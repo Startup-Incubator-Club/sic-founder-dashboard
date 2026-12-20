@@ -5,7 +5,9 @@ import { AdvisorCards, type AdvisorCardView } from "@/components/home/AdvisorCar
 import { HomeView } from "@/components/home/HomeView";
 import { AccessLogList } from "@/components/staff/AccessLogList";
 import { EvidenceOrigin } from "@/components/staff/EvidenceOrigin";
+import { GithubWeekly } from "@/components/github/GithubWeekly";
 import { teamAccessLog } from "@/lib/data/accessLog";
+import { githubWeeksForStaff } from "@/lib/data/github";
 import { getTeamData } from "@/lib/data/teamData";
 import { checklist } from "@/lib/gates/checklist";
 import { gateDayLabel, laDate } from "@/lib/gates/gateDay";
@@ -26,7 +28,7 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
   if (visible.error) throw new Error(`Could not read team: ${visible.error.message}`);
   if (!visible.data) notFound();
 
-  const [data, latest, access, saved] = await Promise.all([
+  const [data, latest, access, saved, githubWeeks] = await Promise.all([
     getTeamData(ctx, teamId),
     latestSubmission(ctx, teamId),
     teamAccessLog(ctx, teamId),
@@ -36,6 +38,8 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
       .eq("team_id", teamId)
       .order("created_at", { ascending: false })
       .limit(50),
+    // Only when the founders share them; audited as github_counts (rule 7). Never for reviewers.
+    githubWeeksForStaff(ctx, teamId),
   ]);
   const cards: AdvisorCardView[] = newestBatch(saved.data ?? []).map((c) => ({
     id: c.id,
@@ -62,6 +66,7 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
         openExperiments={[]}
         advisorSlot={cards.length > 0 ? <AdvisorCards cards={cards} /> : null}
       />
+      {githubWeeks && <GithubWeekly weeks={githubWeeks} audience="staff" />}
       <div>
         <section>
           <h2>{list ? `Tier ${next} checklist` : "Every tier cleared"}</h2>

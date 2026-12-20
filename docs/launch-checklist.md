@@ -6,7 +6,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 - [ ] Create the Supabase project (Free until Jan 25). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
-- [ ] `npx supabase db push` (applies migrations 0001 to 0014).
+- [ ] `npx supabase db push` (applies migrations 0001 to 0016).
 - [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
@@ -28,11 +28,25 @@ Everything here is run by a person. Nothing in the repo deploys itself.
   - [ ] `INTAKE_CHAT_MODE`: leave unset (off) until James approves the intake models (design doc 2026-12-20, Q11). `real` also needs `LLM_MODE=real`; `fake` refuses to run on Vercel
   - [ ] `GRANOLA_MODE` = unset (off) until James approves the models and Granola access (design doc Q2, Q8, Q11); then `real`. Never `fake` on Vercel (it throws)
   - [ ] `INTAKE_ENCRYPTION_KEY` = 32 random bytes, base64 (`openssl rand -base64 32`), **Production only**, only when Granola is switched on. Losing it means every founder reconnects; changing it needs the rotation step in `src/lib/intake/secrets.ts`
+  - [ ] `GITHUB_APP_MODE` = unset (off) until James answers design doc Q1 (permissions) and Q8 (who owns the App and its key); then `real` with the GitHub App settings below. Never `fake` on Vercel (it throws)
+  - [ ] `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_STATE_SECRET` (32+ random characters), **Production only**, only when GitHub is switched on
   - [ ] Do not set `SEED_PASSWORD` in production
 - [ ] Deploy to production.
 - [ ] Vercel schedules: confirm `daily-advisors` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ teams, failed, shadows, signals, digest }`. `signals` and `digest` run before the LLM check, so they appear even when the response is a 500 for the advisor part.
 - [ ] Vercel schedules: confirm `intake-sweep` (07:00, 13:00 and 19:00 America/Los_Angeles, `GET /api/cron/intake`) is active. With `GRANOLA_MODE` off it only prunes old webhook ids and answers `{ "granola": "off" }`. Together with `daily-advisors` that is about 124 scheduled runs a month, far under Hobby's 5,000 (design doc, Sync and scheduling).
 - [ ] Never run `npm run seed` against production.
+
+### GitHub App setup (only when GitHub is switched on; pending James, design doc Q1 and Q8)
+
+- [ ] Create a GitHub App (not an OAuth App) under the owner James picks (Q8): Settings, Developer settings, GitHub Apps, New GitHub App.
+- [ ] Repository permissions, all **Read-only**: Metadata, Pull requests, Issues, Deployments. Nothing else: no Contents, no Commit statuses, no Actions. Account permissions: none.
+- [ ] Callback URL: `$SITE_URL/api/github/callback`. Tick **Request user authorization (OAuth) during installation**. Leave "Expire user authorization tokens" on (the hub uses the user token once and never stores it).
+- [ ] Setup URL: not used. With user authorization during installation on, GitHub sends founders to the Callback URL after they install.
+- [ ] Webhook: active, URL `$SITE_URL/api/webhooks/github`, a random secret (the same value goes in `GITHUB_APP_WEBHOOK_SECRET`). Subscribe to events: **Pull request**, **Issues**, **Deployment status**. GitHub sends `installation` and `installation_repositories` events to every App without a subscription.
+- [ ] Where can this App be installed: "Any account" (founders install on their own account or startup org).
+- [ ] Generate a private key, put it in `GITHUB_APP_PRIVATE_KEY` (Vercel Production only), and delete the downloaded file.
+- [ ] Copy the App ID, the slug from the App's public URL, the Client ID and a new client secret into the env vars above.
+- [ ] Test with a staff GitHub account on a throwaway repo: connect at `/connections`, merge a PR, see the number on home within a minute, then disconnect and confirm the App is gone from github.com/settings/installations.
 
 ## B. Before real founders (launch gates)
 
@@ -76,14 +90,16 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/log/*` | Founder logging: interviews, experiments, metrics, spend |
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep |
-| `/connections` | Founder connections: connect or disconnect Granola (versioned consent), status, and the Granola sync log |
+| `/connections` | Founder connections: connect or disconnect Granola and GitHub (versioned consent each), status, and the sync logs |
 | `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |
 | `/staff/review/[submissionId]` | Committee review and votes |
 | `/staff/compare` | Human result next to the sealed shadow verdict |
 | `/api/health` | Health check |
 | `/api/cron/daily` | Syncs meeting signals (nudges) and sends the staff meeting digest (at most once per Pacific day), then daily advisors for every team, and retry of missing shadow verdicts. Needs `Authorization: Bearer $CRON_SECRET` |
-| `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids older than 7 days. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
+| `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids older than 7 days; with `GITHUB_APP_MODE` on, also recomputes each connected team's last 8 weeks of GitHub counts. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
+| `/api/github/callback` | GitHub App install callback: checks the signed state against the session, the founder's team, and GitHub's `/user/installations`, then links the installation and redirects to `/connections?github=<status>`. 404 when `GITHUB_APP_MODE` is off |
+| `/api/webhooks/github` | GitHub App events (`X-Hub-Signature-256` with `GITHUB_APP_WEBHOOK_SECRET`, deduped on `X-GitHub-Delivery`): uninstall, repository changes, merged PRs, closed issues, production deployments. 404 when `GITHUB_APP_MODE` is off; 401 on a bad signature; recounts run after the 200 |
 | `/api/webhooks/granola/[connectionId]` | Granola note events (Standard Webhooks signature, per-connection secret). 404 when `GRANOLA_MODE` is off or the connection is unknown; 401 on a bad signature; work runs after the 200 |
 
 ## E. Bootstrap (once, Supabase SQL editor)

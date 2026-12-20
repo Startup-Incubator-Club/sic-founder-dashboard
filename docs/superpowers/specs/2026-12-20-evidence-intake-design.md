@@ -44,7 +44,7 @@ Separately, the hub tells SIC staff when a founder needs a meeting, and gives a 
 | Confirmed imported entries | yes, labelled imported | yes, labelled imported, audited | yes, labelled imported, audited | yes, in the frozen snapshot, labelled imported |
 | Connection status (connected or not, last sync) | yes | no (Open question 5) | no | no |
 | Sync log (when, items read, drafts made) | yes | no | no | no |
-| GitHub weekly counts | yes, on home | yes, on the staff founder page, audited, only if the founder agreed on connect | yes, same | not part of the gate snapshot |
+| GitHub weekly counts | yes, on home | yes, on the staff founder page, audited, only if the founder agreed on connect | no (the consent text names staff and Keshif only; G1, pending James) | not part of the gate snapshot |
 | "Needs a meeting" nudges | yes, every nudge about their team, with the same numbers | yes, on `/staff`, audited; in the daily digest as team name, trigger label and a link | no (Open question 18) | not shown in the review room |
 
 Staff reads of confirmed imported entries already go through `getTeamData` (audited), because they are rows in the existing evidence tables. The new `/staff` list and the GitHub counts on the staff founder page are new staff views of founder data, so they audit too (AGENTS.md rule 7).
@@ -525,6 +525,22 @@ Vendor facts below were checked against the vendors' own docs on 2026-12-20; any
 - Webhooks: verify `X-Hub-Signature-256` over the raw body with a constant-time comparison, reply within 10 seconds, dedupe on `X-GitHub-Delivery`. GitHub does not retry failed deliveries, so the sweep reconciles.
 - Weekly counts per team (merged pull requests, production deployments, active days, issues closed) go in their own table. No model involved. Shown on founder home and, with the founder's agreement, on the staff founder page. They count as activity for "stalled" (Open question 16).
 
+**As built in P4** (migration `0016_github.sql`; pending James where marked):
+
+- Connect: `/connections` shows the consent text `github-v1` with one checkbox; the text says staff and the Keshif partner see the weekly numbers. Only after the tick does the server mint the signed `state` (profile, team, 10-minute expiry, HMAC with `GITHUB_APP_STATE_SECRET`) and send the founder to `github.com/apps/<slug>/installations/new`. The callback (`/api/github/callback`) checks the state against the session, the founder's team through RLS and the consent screen, exchanges the code, and keeps the installation only if `GET /user/installations` lists it for that user. Consent is recorded at the callback with the time of linking; the state cannot exist without the tick. Sharing is stored as `intake_connections.settings.share_counts_with_staff = true`.
+- Tables: `github_installations` (ids and account login only, service role only) and `github_weekly_counts` (four numbers plus `last_active_on`, the newest active Pacific date, for "stalled"). Founders of the team read the counts; staff and Keshif only while `github_counts_shared(team)` is true (connection live and sharing on); reviewers never. No client writes.
+- Updates: the webhook (`/api/webhooks/github`) verifies the signature, dedupes the delivery id, and for a merged PR, closed issue or successful production deployment recounts the affected weeks from the API in `after()`. `installation` deleted or suspended removes the installation (the team is disconnected when it was the last one); `installation_repositories` keeps repo ids current. The sweep recounts the last 8 weeks for every connected team. Recounting reads the API, not the payload, so a missed or replayed event changes nothing.
+- Disconnect: `DELETE /app/installations/{id}` with the App JWT (the only non-read path in the client allowlist, tested), then installation ids and all weekly counts are deleted and the consent is withdrawn. If GitHub refuses the uninstall, the founder is told to remove the App at github.com/settings/installations.
+- Display: "GitHub this week" (this week's four numbers and the last four weeks) on founder home while connected, and on the staff founder page for staff and Keshif while shared, audited as `github_counts` ("Saw the team's GitHub weekly numbers" at `/access`). No commit counts, no repo names.
+- "Stalled": `GITHUB_COUNTS_AS_ACTIVITY = true` in `src/lib/staff/risk.ts` (pending James, question 16) adds the newest shared GitHub active day to `newestActivity`. Only shared counts feed it, so founders, staff and the cron compute the same signal. GitHub activity alone never turns `thin_data` into `ok`.
+
+Open items from P4 (for James):
+
+- **G1. Reviewers and GitHub counts.** The roles table proposed that non-conflicted reviewers see the counts like staff, but the consent text founders agree to names SIC staff and the Keshif partner only. Built: reviewers do not see them. Adding reviewers needs a new consent version (`github-v2`) and one policy line.
+- **G2. Sharing is part of connecting.** One checkbox covers both. A founder who wants counts on home only, without staff seeing them, cannot have that. Recommendation: keep it (D1 says the exception exists because the founder agreed); a separate toggle later if a founder asks.
+- **G3. Counts on disconnect are deleted.** D7 says unconfirmed drafts are deleted; counts are not drafts. Built: deleted, because they were shared under a consent that is now withdrawn. They were never part of the gate snapshot, so no gate record changes.
+- **G4. Uninstall on disconnect.** The App JWT can uninstall the App from the founder's account. Built: the hub does this on disconnect. If James prefers the hub never to act on a founder's GitHub account, swap it for a link to github.com/settings/installations.
+
 ### Email forwarding (P5)
 
 - Each team gets a private inbound address with an unguessable, rotatable token (stored hashed). Received through Resend inbound. The webhook signature is verified; everything in the message is untrusted.
@@ -582,6 +598,7 @@ AGENTS.md rule 1 allows `adminClient()` only in paths that already use it. Each 
 | Connect and disconnect modules, secrets module | P3 | The founder has a session, but connections hold cursors and endpoint ids and secrets have no policies by design, so the write must be trusted code after `getCtx()` checks founder role and team | writes connections and secrets; deletes unconfirmed drafts on disconnect |
 | `GET /api/github/callback` (install callback) | P4 | Session exists, but a founder must not be able to write an installation id: it is verified against `GET /user/installations` first, then written | writes GitHub installation and connection rows |
 | `POST /api/webhooks/github` | P4 | No user session | reads installation; mints an installation token; writes weekly counts and sync log |
+| GitHub sync (`src/lib/intake/github/sync.ts`) and GitHub disconnect (`src/lib/intake/github/connect.ts`) | P4 | Runs from the webhook, the callback's first count and the sweep with no session; disconnect writes tables founders cannot write | reads installations and the connection; writes weekly counts, repo ids, sync log; deletes ids and counts on disconnect |
 | `POST /api/webhooks/resend` (inbound) | P5 | No user session | looks up the team by token hash; checks inbound caps; calls the pipeline |
 
 **Not** adminClient paths: confirm and discard (the founder's `ctx.db` calls a security-definer confirm function; RLS decides discard), staff Acknowledge, Snooze and Booked (RLS update policies for staff), founder "Ask SIC for a meeting" (a narrow security-definer function), and every page read.
@@ -679,6 +696,7 @@ Names only; values go in Vercel, never in git. Added to `.env.example` in the ph
 | `INTAKE_ENCRYPTION_KEY` | P3 | AES-256-GCM key, 32 bytes base64, Production only |
 | `GITHUB_APP_MODE` | P4 | GitHub App connect, webhook and sweep |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` | P4 | the App's identity and keys (Open question 8) |
+| `GITHUB_APP_STATE_SECRET` | P4 | HMAC key for the signed install `state` (32+ characters, Production only) |
 | `INBOUND_EMAIL_MODE` | P5 | inbound forwarding |
 | `INBOUND_EMAIL_DOMAIN` | P5 | domain that receives forwarded mail |
 | `RESEND_INBOUND_WEBHOOK_SECRET` | P5 | signing secret for the inbound webhook |

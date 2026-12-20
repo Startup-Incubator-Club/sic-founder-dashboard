@@ -15,6 +15,8 @@ const SEG = "[A-Za-z0-9_.-]+";
 /** Path patterns on api.github.com. Anything not listed throws. */
 const API_ALLOW: readonly RegExp[] = [
   /^\/app\/installations\/\d+\/access_tokens$/,
+  // DELETE only, with the App JWT: uninstalls the App when the founder disconnects (D7).
+  /^\/app\/installations\/\d+$/,
   /^\/user\/installations$/,
   /^\/installation\/repositories$/,
   new RegExp(`^/repos/${SEG}/${SEG}/pulls$`),

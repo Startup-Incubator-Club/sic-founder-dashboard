@@ -50,6 +50,9 @@ describe("path guard", () => {
     "https://api.github.com/repos/acme/app/pulls/../contents",
     "https://api.github.com/repos/acme/app/issues/1/comments",
     "https://api.github.com/user",
+    "https://api.github.com/app/installations/42/../../repos/a/b/contents",
+    "https://api.github.com/app/installations/abc",
+    "https://api.github.com/app/installations",
     "http://api.github.com/installation/repositories",
     "https://evil.example.com/installation/repositories",
     "https://api.github.com:444/installation/repositories",
@@ -69,6 +72,7 @@ describe("path guard", () => {
     "https://api.github.com/repos/acme/app/deployments",
     "https://api.github.com/repos/acme/app/deployments/9/statuses",
     "https://api.github.com/app/installations/42/access_tokens",
+    "https://api.github.com/app/installations/42",
     "https://api.github.com/user/installations?page=2",
     "https://github.com/login/oauth/access_token",
   ];

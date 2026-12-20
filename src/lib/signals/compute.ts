@@ -2,10 +2,10 @@
 // Pure: no database, no network, and nothing from @/lib/agents. A test follows every
 // import from here, transitively, and fails if one reaches the database or agent code.
 import { daysUntilPacific } from "@/lib/dates";
-import type { NudgeTrigger, TeamData } from "@/lib/data/types";
+import type { NudgeTrigger } from "@/lib/data/types";
 import { checklist } from "@/lib/gates/checklist";
 import { GATE_DAYS, type Tier } from "@/lib/gates/tiers";
-import { daysSinceNewest, newestActivity, riskOf } from "@/lib/staff/risk";
+import { daysSinceNewest, newestActivity, riskOf, type RiskInput } from "@/lib/staff/risk";
 import { STAFF_REASON } from "./labels";
 
 /** A gate day this many Pacific days away or fewer, with items missing, is a signal. */
@@ -31,7 +31,7 @@ export const TRIGGER_ORDER: Trigger[] = ["meeting_requested", "checklist_complet
  * @param meetingRequestedAt created_at of the team's active meeting_requested nudge, if any
  */
 export function computeSignals(
-  data: TeamData,
+  data: RiskInput,
   now: Date,
   openSubmission: boolean,
   gateDays: Record<2 | 3 | 4, string> = GATE_DAYS,

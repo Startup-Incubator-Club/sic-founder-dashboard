@@ -51,6 +51,15 @@ type Week = { prs: Set<number>; deps: Set<number>; issues: Set<number>; days: Se
  * ids are deduped across all of them. Weeks with nothing in them are left out. Sorted by week.
  */
 export function weeklyCounts(...activity: GithubActivity[]): WeeklyCount[] {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  return weeklyActivity(...activity).map(({ lastActiveDay, ...w }) => w);
+}
+
+/**
+ * `weeklyCounts` plus the newest Pacific date with activity in each week (for the
+ * "stalled" rule, which works on dates). Same dedupe, same order.
+ */
+export function weeklyActivity(...activity: GithubActivity[]): (WeeklyCount & { lastActiveDay: string })[] {
   const weeks = new Map<string, Week>();
   const seen = { prs: new Set<number>(), deps: new Set<number>(), issues: new Set<number>() };
 
@@ -83,6 +92,7 @@ export function weeklyCounts(...activity: GithubActivity[]): WeeklyCount[] {
       productionDeployments: w.deps.size,
       activeDays: w.days.size,
       issuesClosed: w.issues.size,
+      lastActiveDay: [...w.days].sort().at(-1)!,
     }));
 }
 
