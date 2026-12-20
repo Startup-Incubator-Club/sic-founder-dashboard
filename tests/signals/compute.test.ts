@@ -1,10 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Decision, Experiment, Interview, MetricRow, SpendEntry, TeamData } from "@/lib/data/types";
 import * as labels from "@/lib/signals/labels";
 import { computeSignals, GATE_SOON_DAYS, reasonText, type Signal } from "@/lib/signals/compute";
-import { riskOf } from "@/lib/staff/cohort";
+import { riskOf, STALLED_AFTER_DAYS } from "@/lib/staff/risk";
 
 const DAY = 86_400_000;
 const BANNED = /\b(ready|passed|cleared)\b/i;
@@ -195,10 +195,28 @@ describe("stalled", () => {
     expect(fixtures.some((f) => riskOf(f.data, f.now) !== "stalled")).toBe(true);
   });
 
-  it("stalled reports whole days since the newest activity", () => {
+  it("stalled counts any part of a day as a day", () => {
     const data = { ...empty(), interviews: [interview(1, "2027-02-01")] };
+    // 16.5 days after the newest entry.
     const s = computeSignals(data, new Date("2027-02-17T12:00:00Z"), false);
-    expect(find(s, "stalled")).toEqual({ trigger: "stalled", facts: { days_since_last_entry: 16 } });
+    expect(find(s, "stalled")).toEqual({ trigger: "stalled", facts: { days_since_last_entry: 17 } });
+    const whole = computeSignals(data, new Date("2027-02-17T00:00:00Z"), false);
+    expect(find(whole, "stalled")).toEqual({ trigger: "stalled", facts: { days_since_last_entry: 16 } });
+  });
+
+  it("the shown day count is never STALLED_AFTER_DAYS or less while stalled (edge of the rule)", () => {
+    const data = { ...empty(), interviews: [interview(1, "2027-02-01")] };
+    for (const extra of [1, 60_000, 0.3 * DAY, 0.99 * DAY, DAY, 1.5 * DAY]) {
+      const at = new Date(base + STALLED_AFTER_DAYS * DAY + extra);
+      expect(riskOf(data, at), String(extra)).toBe("stalled");
+      const st = find(computeSignals(data, at, false), "stalled");
+      expect(st!.facts.days_since_last_entry, String(extra)).toBeGreaterThan(STALLED_AFTER_DAYS);
+      const text = labels.FOUNDER_TEXT.stalled(st!.facts);
+      expect(text).toContain(`after ${STALLED_AFTER_DAYS}`);
+      expect(text).not.toMatch(new RegExp(`^${STALLED_AFTER_DAYS} days`));
+    }
+    // Exactly 14 days is not stalled at all.
+    expect(find(computeSignals(data, new Date(base + STALLED_AFTER_DAYS * DAY), false), "stalled")).toBeUndefined();
   });
 
   it("spend does not count as activity", () => {
@@ -365,6 +383,39 @@ describe("guard rails", () => {
   };
   const stripComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 
+  /** Every file in src/ reachable from `entry` by static, dynamic or re-export imports. */
+  const reachable = (entry: string): Map<string, string[]> => {
+    const src = join(process.cwd(), "src");
+    const exts = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
+    const resolveSpec = (from: string, spec: string): string | null => {
+      let base: string;
+      if (spec.startsWith("@/")) base = join(src, spec.slice(2));
+      else if (spec.startsWith(".")) base = resolve(dirname(from), spec);
+      else return null; // a package
+      for (const e of exts) if (existsSync(base + e) && /\.tsx?$/.test(base + e)) return base + e;
+      throw new Error(`unresolved import ${spec} in ${from}`);
+    };
+    const seen = new Map<string, string[]>();
+    const walk = (file: string) => {
+      if (seen.has(file)) return;
+      const code = stripComments(readFileSync(file, "utf8"));
+      const specs = [
+        ...code.matchAll(/(?:import|export)\s[^"'`;]*?from\s*["']([^"']+)["']/g),
+        ...code.matchAll(/import\s*["']([^"']+)["']/g),
+        ...code.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g),
+        ...code.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g),
+      ].map((m) => m[1]);
+      seen.set(file, specs);
+      for (const spec of specs) {
+        const next = resolveSpec(file, spec);
+        if (next) walk(next);
+      }
+    };
+    walk(join(src, entry));
+    return seen;
+  };
+  const rel = (f: string) => relative(process.cwd(), f);
+
   it("signals never import agent code", () => {
     const files = signalFiles();
     expect(files.map((x) => x.f)).toContain("compute.ts");
@@ -374,9 +425,40 @@ describe("guard rails", () => {
       expect(src, f).not.toMatch(/from\s+["'](\.\.\/)+agents/);
       expect(src, f).not.toMatch(/require\(\s*["'][^"']*agents/);
     }
-    // compute.ts is pure: no database, network or env.
-    const compute = files.find((x) => x.f === "compute.ts")!.src;
-    expect(compute).not.toMatch(/@\/lib\/supabase|fetch\(|process\.env/);
+  });
+
+  it("compute.ts is pure: nothing it reaches, transitively, touches agents, the database or env", () => {
+    const graph = reachable("lib/signals/compute.ts");
+    const files = [...graph.keys()].map(rel);
+    // The walk really follows imports: labels.ts, risk.ts and the checklist are reached.
+    expect(files).toEqual(
+      expect.arrayContaining(["src/lib/signals/labels.ts", "src/lib/staff/risk.ts", "src/lib/gates/checklist.ts"]),
+    );
+    expect(files).not.toContain("src/lib/staff/cohort.ts");
+    for (const [file, specs] of graph) {
+      for (const spec of specs) {
+        expect(spec, rel(file)).not.toMatch(/^@\/lib\/agents(\/|$)/);
+        expect(spec, rel(file)).not.toMatch(/^@\/lib\/supabase(\/|$)/);
+        expect(spec, rel(file)).not.toMatch(/^@\/lib\/data\/teamData$/);
+        expect(spec, rel(file)).not.toMatch(/^@supabase\//);
+      }
+      const resolved = specs.map((sp) => (sp.startsWith(".") ? rel(resolve(dirname(file), sp)) : sp));
+      for (const r of resolved) {
+        expect(r, rel(file)).not.toMatch(/lib\/(agents|supabase)\b/);
+        expect(r, rel(file)).not.toMatch(/lib\/data\/teamData\b/);
+      }
+    }
+    for (const file of graph.keys()) {
+      const code = stripComments(readFileSync(file, "utf8"));
+      expect(code, rel(file)).not.toMatch(/\badminClient\b/);
+      expect(code, rel(file)).not.toMatch(/process\.env|fetch\(/);
+    }
+  });
+
+  it("the guard catches a reach through another module (cohort.ts reaches the database)", () => {
+    const files = [...reachable("lib/staff/cohort.ts").keys()].map(rel);
+    expect(files).toContain("src/lib/data/teamData.ts");
+    expect(files).toContain("src/lib/supabase/admin.ts");
   });
 
   it("no string literal in src/lib/signals says ready, passed or cleared", () => {

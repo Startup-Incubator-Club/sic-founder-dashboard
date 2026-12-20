@@ -1,10 +1,11 @@
 // Meeting signals are arithmetic over counts and dates (design D6), never model output.
-// Pure: no database, no network, and nothing from @/lib/agents. A test enforces the last.
+// Pure: no database, no network, and nothing from @/lib/agents. A test follows every
+// import from here, transitively, and fails if one reaches the database or agent code.
 import { daysUntilPacific } from "@/lib/dates";
 import type { NudgeTrigger, TeamData } from "@/lib/data/types";
 import { checklist } from "@/lib/gates/checklist";
 import { GATE_DAYS, type Tier } from "@/lib/gates/tiers";
-import { newestActivity, riskOf } from "@/lib/staff/cohort";
+import { daysSinceNewest, newestActivity, riskOf } from "@/lib/staff/risk";
 import { STAFF_REASON } from "./labels";
 
 /** A gate day this many Pacific days away or fewer, with items missing, is a signal. */
@@ -68,7 +69,7 @@ export function computeSignals(
     if (newest !== null) {
       out.push({
         trigger: "stalled",
-        facts: { days_since_last_entry: Math.floor((now.getTime() - newest) / DAY) },
+        facts: { days_since_last_entry: daysSinceNewest(newest, now) },
       });
     }
   }

@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { TierProgress } from "@/components/charts/TierProgress";
 import { FounderSignals } from "@/components/signals/FounderSignals";
 import { getTeamData } from "@/lib/data/teamData";
+import type { NudgeRow } from "@/lib/data/types";
 import { checklist } from "@/lib/gates/checklist";
 import { gateDayLabel, laDate } from "@/lib/gates/gateDay";
 import { latestSubmission, type SubmissionStatus } from "@/lib/gates/submit";
@@ -89,16 +90,29 @@ export default async function GatePage() {
   const teamId = await founderTeamId(ctx);
   if (!teamId) redirect("/login");
 
-  const [data, latest, nudges, openTeams, profile] = await Promise.all([
+  // The signal reads are optional: a failure there must never take down the checklist or
+  // gate submission, so they are guarded on their own and fall back to "nothing known".
+  let signalsFailed = false;
+  const signalReads = Promise.all([activeNudges(ctx.db, [teamId]), openSubmissionTeams(ctx.db, [teamId])]).catch(
+    (e): [NudgeRow[], Set<string>] => {
+      console.error("signals failed:", e instanceof Error ? e.message : e);
+      signalsFailed = true;
+      return [[], new Set()];
+    },
+  );
+  const [data, latest, [nudges, openTeams], profile] = await Promise.all([
     getTeamData(ctx, teamId),
     latestSubmission(ctx, teamId),
-    activeNudges(ctx.db, [teamId]),
-    openSubmissionTeams(ctx.db, [teamId]),
+    signalReads,
     ctx.db.from("profiles").select("name, email").eq("id", ctx.userId).maybeSingle(),
   ]);
+  if (profile.error) console.error("gate: could not read profile:", profile.error.message);
+  const now = new Date();
+  // While a submission is waiting the page already hides the prompt (latest, below), so a
+  // failed openSubmissionTeams read cannot show the booking link during a review.
   const open = openTeams.has(teamId);
   // The same arithmetic staff see on /staff, on the same live data.
-  const live = mergeLive(computeSignals(data, new Date(), open, GATE_DAYS, meetingRequestedAt(nudges)), nudges);
+  const live = mergeLive(computeSignals(data, now, open, GATE_DAYS, meetingRequestedAt(nudges)), nudges, now);
 
   if (data.team.tier >= 5) {
     return (
@@ -106,7 +120,7 @@ export default async function GatePage() {
         <h1>Gates</h1>
         <p>You have cleared every tier.</p>
         {latest && <Status sub={latest} />}
-        <FounderSignals live={live} />
+        <FounderSignals live={live} unavailable={signalsFailed} />
         <section>
           <h2>Talk to SIC</h2>
           <AskMeetingForm />
@@ -193,7 +207,7 @@ export default async function GatePage() {
         </section>
       )}
 
-      <FounderSignals live={live} />
+      <FounderSignals live={live} unavailable={signalsFailed} />
     </main>
   );
 }

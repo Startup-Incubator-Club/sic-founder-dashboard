@@ -9,7 +9,7 @@ import { deriveSnapshot } from "@/lib/home/snapshot";
 import { GATE_DAYS } from "@/lib/gates/tiers";
 import { computeSignals } from "@/lib/signals/compute";
 import { homeNotice } from "@/lib/signals/labels";
-import { activeNudges, meetingRequestedAt, openSubmissionTeams } from "@/lib/signals/nudges";
+import { activeNudges, meetingRequestedAt, mergeLive, openSubmissionTeams } from "@/lib/signals/nudges";
 import { getCtx, serverClient } from "@/lib/supabase/server";
 import { founderTeamId } from "../team";
 
@@ -42,9 +42,12 @@ export default async function HomePage() {
     return undefined;
   });
   // Signals are optional here too: a failure must not take the home page down.
+  // Built from the live merge, as on /gate, so the notice says which signals are on SIC's
+  // list already and which join it at 6 AM.
+  const now = new Date();
   const signals = await Promise.all([activeNudges(ctx.db, [teamId]), openSubmissionTeams(ctx.db, [teamId])])
     .then(([nudges, open]) =>
-      computeSignals(data, new Date(), open.has(teamId), GATE_DAYS, meetingRequestedAt(nudges)),
+      mergeLive(computeSignals(data, now, open.has(teamId), GATE_DAYS, meetingRequestedAt(nudges)), nudges, now),
     )
     .catch((e) => {
       console.error("signals failed:", e instanceof Error ? e.message : e);
@@ -66,7 +69,7 @@ export default async function HomePage() {
   return (
     <>
       <p className="card" role="status">
-        <Link href="/gate">{homeNotice(signals.map((s) => s.trigger))}</Link>
+        <Link href="/gate">{homeNotice(signals)}</Link>
       </p>
       {home}
     </>

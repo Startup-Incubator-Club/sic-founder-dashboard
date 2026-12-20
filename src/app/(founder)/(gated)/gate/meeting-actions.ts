@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { ASK_ALREADY, ASK_SENT } from "@/lib/signals/labels";
+import { ASK_ACTIVE, ASK_COOLDOWN, ASK_SENT } from "@/lib/signals/labels";
 import { requestMeeting } from "@/lib/signals/nudges";
 import { getCtx } from "@/lib/supabase/server";
 import type { FormState } from "../log/form-state";
@@ -19,7 +19,8 @@ export async function requestMeetingAction(_prev: FormState, _form: FormData): P
   if (ctx.role !== "founder") redirect("/staff");
   try {
     const res = await requestMeeting(ctx);
-    if (res.status === "already") return { ok: true, message: ASK_ALREADY };
+    if (res.status === "active") return { ok: true, message: ASK_ACTIVE(res.askedAt) };
+    if (res.status === "cooldown") return { ok: true, message: ASK_COOLDOWN };
   } catch {
     return { ok: false, message: "That did not go through. Please try again." };
   }

@@ -13,7 +13,7 @@ import { DIGEST_MAX_RECIPIENTS } from "./limits";
 export type Digest = { subject: string; text: string };
 
 export type DigestResult =
-  | { sent: number; recipients: number }
+  | { sent: number; recipients: number; failed: number }
   | { skipped: "none_open" | "already_sent" | "no_recipients" };
 
 const UNIQUE_VIOLATION = "23505";
@@ -49,10 +49,16 @@ export function buildDigest(
 }
 
 /**
- * Sends today's digest to staff profiles (capped at DIGEST_MAX_RECIPIENTS). Claims the
- * Pacific date in nudge_digests first, so a second run the same day sends nothing; if
- * every send fails the claim is released so a rerun can retry. Each delivered email
- * writes one meeting_digest audit row per (recipient, team), shown to founders at /access.
+ * Sends today's digest to staff profiles (capped at DIGEST_MAX_RECIPIENTS, kept in name
+ * then email order so the cap is predictable). Claims the Pacific date in nudge_digests
+ * first, so a second run the same day sends nothing.
+ *
+ * Audit before send (AGENTS.md rule 7): right after the claim it writes one meeting_digest
+ * audit row per (recipient, team), shown to founders at /access. If that insert fails,
+ * nothing is sent and the claim is released. If a send then fails for some recipients,
+ * their rows stay: over-reporting a read is the safe side. If every send fails, the rows
+ * and the claim are both removed so a rerun starts clean. `failed` counts recipients whose
+ * send failed; a partial failure is final for the day (open question in the design doc).
  */
 export async function sendDigest(now: Date = new Date()): Promise<DigestResult> {
   const db = adminClient();
@@ -67,7 +73,13 @@ export async function sendDigest(now: Date = new Date()): Promise<DigestResult> 
   if (teams.error) throw new Error(`Could not read teams: ${teams.error.message}`);
   const names = new Map((teams.data ?? []).map((t) => [t.id as string, t.name as string]));
 
-  const staff = await db.from("profiles").select("id, email").eq("role", "staff").order("id");
+  const staff = await db
+    .from("profiles")
+    .select("id, email")
+    .eq("role", "staff")
+    .order("name", { nullsFirst: false })
+    .order("email")
+    .order("id");
   if (staff.error) throw new Error(`Could not read staff: ${staff.error.message}`);
   const everyone = (staff.data ?? []) as { id: string; email: string }[];
   if (everyone.length === 0) return { skipped: "no_recipients" };
@@ -88,25 +100,37 @@ export async function sendDigest(now: Date = new Date()): Promise<DigestResult> 
   if (claim.error?.code === UNIQUE_VIOLATION) return { skipped: "already_sent" };
   if (claim.error) throw new Error(`Could not claim today's digest: ${claim.error.message}`);
 
+  const audit = await db
+    .from("audit_log")
+    .insert(
+      recipients.flatMap((r) =>
+        teamIds.map((team) => ({ reader_id: r.id, team_id: team, what: "meeting_digest" })),
+      ),
+    )
+    .select("id");
+  if (audit.error) {
+    const del = await db.from("nudge_digests").delete().eq("sent_on", day);
+    if (del.error) console.error("signals: could not release digest claim:", del.error.message);
+    throw new Error(`Could not write digest audit rows: ${audit.error.message}`);
+  }
+  const auditIds = (audit.data ?? []).map((a) => a.id as string);
+
   const results = await Promise.allSettled(
     recipients.map((r) => sendEmail({ to: r.email, subject: digest.subject, text: digest.text })),
   );
-  const delivered = recipients.filter((_, i) => results[i].status === "fulfilled");
+  const sent = results.filter((r) => r.status === "fulfilled").length;
   results.forEach((r) => {
     if (r.status === "rejected") console.error("signals: digest send failed:", message(r.reason));
   });
 
-  if (delivered.length === 0) {
+  if (sent === 0) {
+    const un = await db.from("audit_log").delete().in("id", auditIds);
+    if (un.error) console.error("signals: could not remove unsent digest audit rows:", un.error.message);
     const del = await db.from("nudge_digests").delete().eq("sent_on", day);
     if (del.error) console.error("signals: could not release digest claim:", del.error.message);
-    return { sent: 0, recipients: recipients.length };
+  } else if (sent < recipients.length) {
+    console.error(`signals: digest reached ${sent} of ${recipients.length} recipients; no retry today`);
   }
 
-  const audit = delivered.flatMap((r) =>
-    teamIds.map((team) => ({ reader_id: r.id, team_id: team, what: "meeting_digest" })),
-  );
-  const ins = await db.from("audit_log").insert(audit);
-  if (ins.error) throw new Error(`Could not write digest audit rows: ${ins.error.message}`);
-
-  return { sent: delivered.length, recipients: recipients.length };
+  return { sent, recipients: recipients.length, failed: recipients.length - sent };
 }

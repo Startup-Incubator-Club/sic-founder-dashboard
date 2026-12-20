@@ -45,6 +45,18 @@ describe("bookingLink", () => {
     expect(u.hash).toBe("");
   });
 
+  it("skips the prefill when the name or the email is empty", () => {
+    for (const who of [
+      { name: "", email: "ada@x.edu" },
+      { name: "Ada", email: "" },
+      { name: "  ", email: " " },
+    ]) {
+      const link = bookingLink("https://calendly.com/keshif/30min", who);
+      expect(link, JSON.stringify(who)).toEqual({ href: "https://calendly.com/keshif/30min", prefilled: false });
+      expect(link!.href).not.toMatch(/name=|email=/);
+    }
+  });
+
   it("unknown host gets the plain URL, no personal data", () => {
     const link = bookingLink("https://example.com/book", ada);
     expect(link).toEqual({ href: "https://example.com/book", prefilled: false });
@@ -76,6 +88,11 @@ describe("bookingLink", () => {
 describe("bookingVisible", () => {
   it("release mode", () => {
     expect(bookingVisible({ mode: "auto", complete: true, open: false })).toBe(true);
+    // One option name only: the column name, booking_released_at.
+    // @ts-expect-error releasedAt is not an option
+    expect(bookingVisible({ mode: "staff", complete: true, open: false, releasedAt: "2027-02-01T00:00:00Z" })).toBe(
+      false,
+    );
     expect(bookingVisible({ mode: "auto", complete: false, open: false })).toBe(false);
     expect(bookingVisible({ mode: "auto", complete: true, open: true })).toBe(false);
 

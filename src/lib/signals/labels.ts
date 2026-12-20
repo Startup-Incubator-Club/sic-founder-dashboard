@@ -4,6 +4,7 @@
 // Rule: computed states say "checklist complete" and "eligible for review". The words
 // "ready", "passed" and "cleared" never appear here (a test scans this file's maps).
 import type { NudgeState, NudgeTrigger } from "@/lib/data/types";
+import { STALLED_AFTER_DAYS } from "@/lib/staff/risk";
 import type { Signal } from "./compute";
 
 type Facts<T extends NudgeTrigger> = Extract<Signal, { trigger: T }>["facts"];
@@ -33,7 +34,7 @@ export const STAFF_REASON: { [T in NudgeTrigger]: (f: Facts<T>) => string } = {
 export const FOUNDER_TEXT: { [T in NudgeTrigger]: (f: Facts<T>) => string } = {
   checklist_complete: (f) =>
     `Tier ${f.tier} checklist complete (${f.met} of ${f.total}). SIC is told you are eligible for review.`,
-  stalled: (f) => `${days(f.days_since_last_entry)} since your last entry. SIC is told after 14.`,
+  stalled: (f) => `${days(f.days_since_last_entry)} since your last entry. SIC is told after ${STALLED_AFTER_DAYS}.`,
   gate_soon: (f) => {
     const g = f.days_to_gate === 0 ? "Gate day is today" : `Gate day in ${days(f.days_to_gate)}`;
     return `${g}, ${f.missing} of ${f.total} items missing.`;
@@ -72,6 +73,9 @@ export const STATE_TEXT: Record<StateKey, (at?: string | null) => string> = {
   none: () => "SIC is not being told anything about your team right now.",
 };
 
+/** /gate, when the nudge reads fail. The rest of the page still works. */
+export const SIGNALS_UNAVAILABLE = "This list could not be loaded just now. Reload the page to try again.";
+
 /** Staff-side state line. */
 export const STAFF_STATE_TEXT: Record<Exclude<NudgeState, "resolved"> | "live", (at?: string | null) => string> = {
   open: () => "Open",
@@ -92,9 +96,28 @@ export const ACTION_LABEL = {
 export const ELIGIBLE_TEXT = "Checklist complete. You are eligible for committee review. Submitting is your call.";
 
 export const ASK_SENT = "Sent. SIC staff see it on their dashboard now and in the 6 AM email.";
-export const ASK_ALREADY = "You asked in the last 24 hours. SIC staff already have it.";
+/** A request is still open: nothing new was sent. */
+export const ASK_ACTIVE = (askedAt: string | null) =>
+  shortDate(askedAt) === ""
+    ? "You already asked. SIC staff have it."
+    : `You already asked on ${shortDate(askedAt)}. SIC staff have it.`;
+/** The last request closed less than 24 hours ago (request_meeting()'s cooldown). */
+export const ASK_COOLDOWN = "You asked in the last 24 hours. Ask again tomorrow if you still need a meeting.";
 
-/** One line above the founder home when at least one signal exists. */
-export function homeNotice(triggers: NudgeTrigger[]): string {
-  return `SIC has been told: ${triggers.map((t) => TRIGGER_LABEL[t]).join(", ")}. See Gate.`;
+/**
+ * One line above the founder home when at least one signal exists, built from the live
+ * merge so it never claims SIC "has been told" about a signal that has no nudge row yet.
+ * Signals with a row are on SIC's list now; the rest join it at the next 6 AM check.
+ */
+export function homeNotice(live: { signal: { trigger: NudgeTrigger }; nudge: unknown | null }[]): string {
+  const label = (xs: typeof live) => xs.map((x) => TRIGGER_LABEL[x.signal.trigger]).join(", ");
+  const listed = live.filter((x) => x.nudge !== null);
+  const pending = live.filter((x) => x.nudge === null);
+  const parts: string[] = [];
+  if (listed.length > 0) parts.push(`On SIC's list about your team: ${label(listed)}.`);
+  if (pending.length > 0) {
+    parts.push(`${listed.length > 0 ? "Joins the list" : "Goes on SIC's list"} at 6 AM: ${label(pending)}.`);
+  }
+  parts.push("See Gate.");
+  return parts.join(" ");
 }

@@ -56,30 +56,50 @@ export function meetingRequestedAt(nudges: NudgeRow[]): string | null {
  * Joins one team's live signals to its active nudges by trigger. A nudge whose condition
  * no longer holds is dropped (the cron resolves it next morning); a live signal with no
  * row yet comes back with `nudge: null`. The numbers are always the live ones.
+ *
+ * A snooze that has run out (`snoozed_until <= now`) is shown as open, as the cron will
+ * store it at the next 6 AM run. Snooze sets `now() + 7 days`, and the cron runs once a
+ * morning, so without this a snooze made at 09:00 would read "snoozed" until day 8.
  */
-export function mergeLive(signals: Signal[], nudges: NudgeRow[]): LiveSignal[] {
+export function mergeLive(signals: Signal[], nudges: NudgeRow[], now: Date = new Date()): LiveSignal[] {
   const byTrigger = new Map<Trigger, NudgeRow>();
-  for (const n of nudges) if (n.state !== "resolved") byTrigger.set(n.trigger, n);
+  for (const n of nudges) if (n.state !== "resolved") byTrigger.set(n.trigger, snoozeRunOut(n, now));
   return signals.map((signal) => ({ signal, nudge: byTrigger.get(signal.trigger) ?? null }));
 }
 
-export type MeetingRequestResult = { status: "sent" | "already"; id: string | null };
+function snoozeRunOut(n: NudgeRow, now: Date): NudgeRow {
+  if (n.state !== "snoozed" || n.snoozed_until === null) return n;
+  const until = Date.parse(n.snoozed_until);
+  if (Number.isNaN(until) || until > now.getTime()) return n;
+  return { ...n, state: "open", snoozed_until: null };
+}
+
+/**
+ * `sent`: a new request. `active`: one is already open (since `askedAt`); nothing new.
+ * `cooldown`: the last one closed less than 24 hours ago (request_meeting() refuses).
+ */
+export type MeetingRequestResult =
+  | { status: "sent"; id: string }
+  | { status: "active"; id: string; askedAt: string }
+  | { status: "cooldown"; id: null };
 
 /** The founder's "Ask SIC for a meeting". The database takes the team from the session. */
 export async function requestMeeting(ctx: Ctx): Promise<MeetingRequestResult> {
   const before = await ctx.db
     .from("nudges")
-    .select("id")
+    .select("id, created_at")
     .eq("trigger", "meeting_requested")
     .neq("state", "resolved")
     .limit(1)
     .maybeSingle();
   if (before.error) throw new Error(`Could not read nudges: ${before.error.message}`);
-  if (before.data) return { status: "already", id: before.data.id as string };
+  if (before.data) {
+    return { status: "active", id: before.data.id as string, askedAt: before.data.created_at as string };
+  }
 
   const { data, error } = await ctx.db.rpc("request_meeting");
   if (error) {
-    if (error.message.includes("meeting_request_cooldown")) return { status: "already", id: null };
+    if (error.message.includes("meeting_request_cooldown")) return { status: "cooldown", id: null };
     throw new Error(`Could not ask for a meeting: ${error.message}`);
   }
   return { status: "sent", id: data as string };

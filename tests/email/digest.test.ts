@@ -162,7 +162,7 @@ describe("sendDigest (local DB, fake or stubbed email)", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await sendDigest(now);
-    expect(res).toEqual({ sent: DIGEST_MAX_RECIPIENTS, recipients: DIGEST_MAX_RECIPIENTS });
+    expect(res).toEqual({ sent: DIGEST_MAX_RECIPIENTS, recipients: DIGEST_MAX_RECIPIENTS, failed: 0 });
     expect(resendCalls(fetchSpy)).toEqual([]);
     expect(fakeSends(log).length).toBe(DIGEST_MAX_RECIPIENTS);
   });
@@ -178,6 +178,8 @@ describe("sendDigest (local DB, fake or stubbed email)", () => {
     const to = sends.map((l) => /to=(\S+)/.exec(l)![1]);
     expect(new Set(to).size).toBe(5);
     for (const t of to) expect(staffEmails).toContain(t);
+    // The cap keeps staff in name order (then email), not database order: Staff 0 to 4.
+    expect(to).toEqual(staffEmails.slice(0, 5));
     expect(to).not.toContain(keshifEmail);
     expect(to).not.toContain(reviewerEmail);
     const capLines = err.mock.calls.map((c) => c.join(" ")).filter((l) => /cap/i.test(l));
@@ -228,7 +230,7 @@ describe("sendDigest (local DB, fake or stubbed email)", () => {
     const { data } = await admin.from("nudge_digests").select("sent_on");
     expect(data).toEqual([{ sent_on: "2027-02-10" }]);
     // Next Pacific day sends again.
-    expect(await sendDigest(new Date("2027-02-11T14:00:00Z"))).toEqual({ sent: 5, recipients: 5 });
+    expect(await sendDigest(new Date("2027-02-11T14:00:00Z"))).toEqual({ sent: 5, recipients: 5, failed: 0 });
   });
 
   it("digest is skipped when nothing is open", async () => {
@@ -249,18 +251,98 @@ describe("sendDigest (local DB, fake or stubbed email)", () => {
     const fetchSpy = stubResend(() => status);
     vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await sendDigest(now);
-    expect(res).toMatchObject({ sent: 0 });
+    expect(res).toEqual({ sent: 0, recipients: 5, failed: 5 });
     expect(resendCalls(fetchSpy)).toHaveLength(5);
     expect((await admin.from("nudge_digests").select("sent_on")).data).toEqual([]);
     expect((await admin.from("audit_log").select("id")).data).toEqual([]);
 
     // A rerun with a working provider sends.
     status = 200;
-    expect(await sendDigest(now)).toEqual({ sent: 5, recipients: 5 });
+    expect(await sendDigest(now)).toEqual({ sent: 5, recipients: 5, failed: 0 });
     for (const call of resendCalls(fetchSpy).slice(5)) {
       const body = JSON.parse((call[1] as RequestInit).body as string) as { to: string; text: string };
       expect(staffEmails).toContain(body.to);
       expect(body.text).not.toMatch(/\d/);
+    }
+  });
+
+  /** Fails Supabase's POST to audit_log; everything else goes through. */
+  const failAuditInsert = (resend: () => number = () => 200) =>
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = urlOf(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+      if (url.includes("/rest/v1/audit_log") && method === "POST") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ code: "XX000", message: "audit insert refused (test)" }), {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (url.startsWith("https://api.resend.com/")) return Promise.resolve(new Response("{}", { status: resend() }));
+      return realFetch(input, init);
+    });
+
+  it("audit rows are written before any email goes out", async () => {
+    vi.stubEnv("EMAIL_MODE", "real");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("EMAIL_FROM", "SIC <no-reply@example.com>");
+    let auditRowsAtFirstSend = -1;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (urlOf(input).startsWith("https://api.resend.com/")) {
+        if (auditRowsAtFirstSend < 0) {
+          const { data } = await admin.from("audit_log").select("id").eq("what", "meeting_digest");
+          auditRowsAtFirstSend = (data ?? []).length;
+        }
+        return new Response("{}", { status: 200 });
+      }
+      return realFetch(input, init);
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await sendDigest(now)).toEqual({ sent: 5, recipients: 5, failed: 0 });
+    expect(auditRowsAtFirstSend).toBe(5 * 2);
+  });
+
+  it("when the audit insert fails, no email is sent and the claim is released", async () => {
+    vi.stubEnv("EMAIL_MODE", "real");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("EMAIL_FROM", "SIC <no-reply@example.com>");
+    const fetchSpy = failAuditInsert();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(sendDigest(now)).rejects.toThrow(/audit/);
+    expect(resendCalls(fetchSpy)).toEqual([]);
+    vi.mocked(globalThis.fetch).mockRestore();
+    expect((await admin.from("nudge_digests").select("sent_on")).data).toEqual([]);
+    expect((await admin.from("audit_log").select("id")).data).toEqual([]);
+
+    // With the audit insert working again, a rerun the same day sends.
+    const spy = stubResend(() => 200);
+    expect(await sendDigest(now)).toEqual({ sent: 5, recipients: 5, failed: 0 });
+    expect(resendCalls(spy)).toHaveLength(5);
+  });
+
+  it("a partial failure reports failed, keeps the claim and keeps every audit row", async () => {
+    vi.stubEnv("EMAIL_MODE", "real");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("EMAIL_FROM", "SIC <no-reply@example.com>");
+    // Two staff only: the first send fails, the second goes through.
+    const keep = staffIds.slice(0, 2);
+    await admin.from("profiles").update({ role: "keshif" }).in("id", staffIds.slice(2));
+    try {
+      let n = 0;
+      const fetchSpy = stubResend(() => (n++ === 0 ? 500 : 200));
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      expect(await sendDigest(now)).toEqual({ sent: 1, recipients: 2, failed: 1 });
+      expect(resendCalls(fetchSpy)).toHaveLength(2);
+      expect((await admin.from("nudge_digests").select("sent_on")).data).toEqual([{ sent_on: "2027-02-10" }]);
+      const { data } = await admin.from("audit_log").select("reader_id, team_id");
+      const got = (data ?? []).map((r) => `${r.reader_id}|${r.team_id}`).sort();
+      expect(got).toEqual(keep.flatMap((r) => [teamS, teamC].map((t) => `${r}|${t}`)).sort());
+      expect(err.mock.calls.map((c) => c.join(" ")).some((l) => /1 of 2/.test(l))).toBe(true);
+      // Final for the day: a rerun sends nothing.
+      expect(await sendDigest(now)).toEqual({ skipped: "already_sent" });
+    } finally {
+      await admin.from("profiles").update({ role: "staff" }).in("id", staffIds.slice(2));
     }
   });
 });

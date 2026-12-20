@@ -1,6 +1,6 @@
 import type { NudgeRow } from "@/lib/data/types";
 import type { Signal } from "@/lib/signals/compute";
-import { FOUNDER_TEXT, STATE_TEXT } from "@/lib/signals/labels";
+import { FOUNDER_TEXT, SIGNALS_UNAVAILABLE, STATE_TEXT } from "@/lib/signals/labels";
 import type { LiveSignal } from "@/lib/signals/nudges";
 
 function founderText(s: Signal): string {
@@ -30,12 +30,17 @@ function stateText(n: NudgeRow | null): string {
   }
 }
 
-/** "What SIC sees about your team": the same live signals and numbers staff see. */
-export function FounderSignals({ live }: { live: LiveSignal[] }) {
+/**
+ * "What SIC sees about your team": the same live signals and numbers staff see.
+ * `unavailable`: the nudge reads failed, so the list is not shown rather than shown wrong.
+ */
+export function FounderSignals({ live, unavailable = false }: { live: LiveSignal[]; unavailable?: boolean }) {
   return (
     <section>
       <h2>What SIC sees about your team</h2>
-      {live.length === 0 ? (
+      {unavailable ? (
+        <p className="muted">{SIGNALS_UNAVAILABLE}</p>
+      ) : live.length === 0 ? (
         <p className="muted">{STATE_TEXT.none()}</p>
       ) : (
         <ul>

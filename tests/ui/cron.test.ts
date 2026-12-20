@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { seedCohort } from "../../scripts/seed";
 import { pacificToday } from "@/lib/dates";
-import { adminClient } from "../db/helpers";
+import { adminClient, createTestUser } from "../db/helpers";
 
 vi.mock("@/lib/agents/runner", () => ({ runAdvisors: vi.fn(async () => ({ created: 0, discarded: 0, skipped: null })) }));
 vi.mock("@/lib/agents/shadow", () => ({ runShadow: vi.fn(async () => undefined) }));
@@ -218,10 +218,37 @@ describe("cron route: meeting signals and digest", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const first = await (await ok()).json();
     const staff = (await admin.from("profiles").select("id").eq("role", "staff")).data ?? [];
-    expect(first.digest).toEqual({ sent: staff.length, recipients: staff.length });
+    expect(first.digest).toEqual({ sent: staff.length, recipients: staff.length, failed: 0 });
     const second = await (await ok()).json();
     expect(second.digest).toEqual({ skipped: "already_sent" });
     expect(fakeSends(log)).toHaveLength(staff.length);
+  });
+
+  it("the cron JSON reports a digest send that failed", async () => {
+    vi.stubEnv("EMAIL_MODE", "real");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("EMAIL_FROM", "SIC <no-reply@example.com>");
+    vi.stubEnv("SITE_URL", "https://sic.example");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // The seed has one staff profile; add a second so one of two sends can fail.
+    const extra = await createTestUser("staff", { name: "Zz Second Staff" });
+    const staff = (await admin.from("profiles").select("id").eq("role", "staff")).data ?? [];
+    expect(staff.length).toBeGreaterThanOrEqual(2);
+    const realFetch = globalThis.fetch;
+    const urlOf = (input: unknown) => (input instanceof Request ? input.url : String(input));
+    let n = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      urlOf(input).startsWith("https://api.resend.com/")
+        ? Promise.resolve(new Response("{}", { status: n++ === 0 ? 500 : 200 }))
+        : realFetch(input, init),
+    );
+    try {
+      const body = await (await ok()).json();
+      expect(body.digest).toEqual({ sent: staff.length - 1, recipients: staff.length, failed: 1 });
+    } finally {
+      await admin.from("profiles").update({ role: "reviewer" }).eq("id", extra.id);
+    }
   });
 
   it("digest is skipped when nothing is open", async () => {

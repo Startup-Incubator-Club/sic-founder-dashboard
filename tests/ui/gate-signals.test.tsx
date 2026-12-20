@@ -24,6 +24,7 @@ import { requestMeetingAction } from "@/app/(founder)/(gated)/gate/meeting-actio
 import HomePage from "@/app/(founder)/(gated)/page";
 import StaffHome from "@/app/staff/page";
 import { accessWhat } from "@/lib/data/accessLog";
+import { ASK_COOLDOWN, shortDate } from "@/lib/signals/labels";
 import { syncAllTeams } from "@/lib/signals/sync";
 import { getCtx, serverClient } from "@/lib/supabase/server";
 
@@ -146,11 +147,48 @@ describe("Ask SIC for a meeting", () => {
 
     const second = await requestMeetingAction({}, form);
     expect(second.ok).toBe(true);
-    expect(second.message).toMatch(/already have it/);
+    expect(second.message).toMatch(/^You already asked on [A-Z][a-z]{2} \d{1,2}\. SIC staff have it\.$/);
     expect((await nudges(seed.teams.stalled)).filter((n) => n.trigger === "meeting_requested")).toHaveLength(1);
 
     // The founder sees their own request on /gate.
     expect(founderSignals(await gateHtml(seed.users.stalled))).toContain("You asked for a meeting today.");
+  });
+
+  it("an open request from days ago is reported with its date, not as 'the last 24 hours'", async () => {
+    const asked = new Date(now.getTime() - 5 * 86_400_000);
+    const ins = await admin
+      .from("nudges")
+      .insert({
+        team_id: seed.teams.stalled,
+        trigger: "meeting_requested",
+        requested_by: seed.users.stalled,
+        created_at: asked.toISOString(),
+      })
+      .select("id")
+      .single();
+    expect(ins.error).toBeNull();
+    await signIn(seed.users.stalled);
+    const res = await requestMeetingAction({}, new FormData());
+    expect(res.ok).toBe(true);
+    expect(res.message).toBe(`You already asked on ${shortDate(asked.toISOString())}. SIC staff have it.`);
+    expect(res.message).not.toMatch(/24 hours/);
+    const mine = (await nudges(seed.teams.stalled)).filter((n) => n.trigger === "meeting_requested");
+    expect(mine.map((n) => n.id)).toEqual([ins.data!.id]);
+  });
+
+  it("a request closed less than 24 hours ago gets the cooldown text", async () => {
+    await signIn(seed.users.stalled);
+    expect((await requestMeetingAction({}, new FormData())).message).toMatch(/^Sent\./);
+    const [req] = (await nudges(seed.teams.stalled)).filter((n) => n.trigger === "meeting_requested");
+    const staff = await ctxFor(seed.users.staffUser);
+    expect((await staff.db.rpc("act_on_nudge", { nudge: req.id, action: "booked" })).error).toBeNull();
+
+    await signIn(seed.users.stalled);
+    const res = await requestMeetingAction({}, new FormData());
+    expect(res.ok).toBe(true);
+    expect(res.message).toBe(ASK_COOLDOWN);
+    expect(res.message).not.toMatch(/already asked on/);
+    expect((await nudges(seed.teams.stalled)).filter((n) => n.trigger === "meeting_requested")).toEqual([]);
   });
 
   it("requestMeetingAction redirects staff and anonymous callers", async () => {
@@ -188,7 +226,8 @@ describe("founder visibility", () => {
   it("founder home shows a one-line notice only when a signal exists", async () => {
     await signIn(seed.users.stalled);
     const stalled = html(await HomePage());
-    expect(stalled).toMatch(/SIC has been told: [^<]*stalled[^<]*\. See Gate\./);
+    // No nudge row yet (beforeEach deleted them): the live signal joins the list at 6 AM.
+    expect(stalled).toMatch(/Goes on SIC&#x27;s list at 6 AM: [^<]*stalled[^<]*\. See Gate\./);
     expect(stalled).toContain('href="/gate"');
 
     // A fresh, healthy team past every gate day window: tier 4, so the next tier (5) has no
@@ -204,13 +243,60 @@ describe("founder visibility", () => {
     try {
       await signIn(f.id);
       const healthy = html(await HomePage());
-      expect(healthy).not.toContain("SIC has been told");
+      expect(healthy).not.toContain("See Gate.");
       expect(founderSignals(await gateHtml(f.id))).toContain(
         "SIC is not being told anything about your team right now.",
       );
     } finally {
       await admin.from("teams").delete().eq("id", team);
     }
+  });
+
+  it("the home notice does not claim SIC was told about a signal with no nudge row yet", async () => {
+    // beforeEach deleted every nudge: the stalled signal is live only, as on /gate.
+    await signIn(seed.users.stalled);
+    const notice = /<p class="card" role="status">[\s\S]*?<\/p>/.exec(html(await HomePage()))?.[0] ?? "";
+    expect(notice).toContain("Goes on SIC&#x27;s list at 6 AM: stalled.");
+    expect(notice).not.toMatch(/has been told|On SIC&#x27;s list about your team/);
+    expect(founderSignals(await gateHtml(seed.users.stalled))).toContain("Goes on SIC&#x27;s list at 6 AM");
+
+    // After the cron writes the row, the notice says it is on the list.
+    await syncAllTeams(now);
+    await signIn(seed.users.stalled);
+    const after = /<p class="card" role="status">[\s\S]*?<\/p>/.exec(html(await HomePage()))?.[0] ?? "";
+    expect(after).toContain("On SIC&#x27;s list about your team: stalled.");
+    expect(after).not.toContain("6 AM");
+  });
+
+  it("/gate still renders the checklist and submit form when the nudge reads fail", async () => {
+    const realFetch = globalThis.fetch;
+    const urlOf = (input: unknown) => (input instanceof Request ? input.url : String(input));
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      /\/rest\/v1\/nudges\b/.test(urlOf(input))
+        ? Promise.resolve(
+            new Response(JSON.stringify({ code: "XX000", message: "nudges down (test)" }), {
+              status: 500,
+              headers: { "content-type": "application/json" },
+            }),
+          )
+        : realFetch(input, init),
+    );
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    let page = "";
+    try {
+      page = await gateHtml(seed.users.strong);
+    } finally {
+      vi.mocked(globalThis.fetch).mockRestore();
+    }
+    expect(page).toContain("<h2>Checklist</h2>");
+    expect(page).toContain("<h2>Ask for review</h2>");
+    expect(page).toContain(ELIGIBLE);
+    expect(founderSignals(page)).toContain("could not be loaded");
+    expect(founderSignals(page)).not.toContain("SIC is not being told anything");
+    expect(err.mock.calls.flat().join(" ")).toMatch(/signals failed/);
+    // The submit form is on the page (the submit action itself reads no nudges).
+    expect(page).toContain("Submit for Tier 2 review");
+    expect(page).not.toMatch(/<button type="submit" disabled="">Submit for Tier 2/);
   });
 
   it("/access labels", () => {
