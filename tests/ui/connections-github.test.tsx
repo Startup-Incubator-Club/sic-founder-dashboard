@@ -20,6 +20,7 @@ import { disconnectGithubAction, reconsentGithubAction, startGithubInstallAction
 import { GITHUB_MESSAGES, githubNotice } from "@/app/(founder)/(gated)/connections/github-messages";
 import FounderDetailPage from "@/app/staff/founder/[teamId]/page";
 import { GithubWeekly } from "@/components/github/GithubWeekly";
+import { AccessLogList } from "@/components/staff/AccessLogList";
 import { accessWhat } from "@/lib/data/accessLog";
 import { ctxFromClient, type Ctx } from "@/lib/data/ctx";
 import { githubWeeksForStaff, lastWeeks } from "@/lib/data/github";
@@ -209,6 +210,19 @@ describe("GitHub this week: staff founder page", { timeout: 60_000 }, () => {
       expect(await auditWhat(team.teamId)).toContain("github_counts");
     }
     expect(accessWhat("github_counts")).toBe("Saw the team's GitHub weekly numbers");
+    // On /access the label sits mid-sentence: only its first letter is lowered, so GitHub keeps its capitals.
+    const at = "2026-12-20T20:00:00Z";
+    const list = html(
+      <AccessLogList
+        entries={[
+          { at, what: "github_counts", readerName: "Sam", readerRole: "staff" },
+          { at, what: "team_data", readerName: "Sam", readerRole: "staff" },
+        ]}
+      />,
+    );
+    expect(list).toContain("saw the team&#x27;s GitHub weekly numbers");
+    expect(list).not.toContain("github weekly");
+    expect(list).toContain("opened the team data");
   });
 
   it("not shown, and not audited, when the founder does not share", async () => {
