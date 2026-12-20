@@ -20,6 +20,7 @@ import { GranolaConnectForm } from "@/app/(founder)/(gated)/connections/GranolaF
 import FounderLayout from "@/app/(founder)/layout";
 import { ctxFromClient } from "@/lib/data/ctx";
 import { GRANOLA_CONSENT_V1, GRANOLA_CONSENT_VERSION, GRANOLA_RECORDING_NOTICE } from "@/lib/intake/granola/consent";
+import { GranolaError } from "@/lib/intake/granola/client";
 import type { FakeGranola } from "@/lib/intake/granola/fake";
 import { setFakeGranola } from "@/lib/intake/granola/fromEnv";
 import { getCtx } from "@/lib/supabase/server";
@@ -119,7 +120,7 @@ describe("/connections page", { timeout: 60_000 }, () => {
     expect(page).toContain("<th>When</th><th>What happened</th><th>Items read</th><th>Drafts made</th>");
     expect(page).toContain("Dec 18, 11:30 AM"); // Pacific
     expect(page).toContain("<td>Read</td><td>1</td><td>2</td>");
-    expect(page).toContain("Over today&#x27;s limit");
+    expect(page).toContain("Over today&#x27;s limit; will try again after midnight");
     expect(page).not.toContain("<td>9</td>"); // chat runs are not Granola's log
   });
 
@@ -182,6 +183,28 @@ describe("connections actions", { timeout: 60_000 }, () => {
     expect(r.ok).toBe(true);
     expect(r.message).toMatch(/webhook was removed from Granola/);
     expect(fake.webhooks.size).toBe(0);
+  });
+
+  it("after a disconnect whose webhook delete failed, the page keeps saying so (with instructions) until a reconnect", async () => {
+    await connectGranolaAction({}, connectForm());
+    fake.failNext(new GranolaError("server", "x", 500));
+    const r = await disconnectGranolaAction({}, form({ confirm: "yes" }));
+    expect(r.ok).toBe(true);
+    // A later visit, not just the toast.
+    let page = html(await ConnectionsPage());
+    expect(page).toContain("Our webhook may still be registered in Granola.");
+    expect(page).toContain("Settings, Connectors, Webhooks");
+    expect(page).toMatch(/When you disconnected on [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M/);
+    expect(page).toContain("Not connected."); // and the connect form is still offered
+    expect((await connectGranolaAction({}, connectForm())).ok).toBe(true);
+    page = html(await ConnectionsPage());
+    expect(page).not.toContain("Our webhook may still be registered");
+  });
+
+  it("a clean disconnect shows no webhook notice", async () => {
+    await connectGranolaAction({}, connectForm());
+    await disconnectGranolaAction({}, form({ confirm: "yes" }));
+    expect(html(await ConnectionsPage())).not.toContain("Our webhook may still be registered");
   });
 
   it("staff calling the actions are redirected and nothing is stored", async () => {

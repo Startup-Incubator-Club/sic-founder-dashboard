@@ -24,7 +24,13 @@ export interface ResendInboundClient {
   getReceivedEmail(id: string): Promise<ReceivedEmail>;
 }
 
-export type ResendErrorKind = "rate_limited" | "not_found" | "unauthorized" | "http" | "bad_response";
+/** `timeout`: no answer within RESEND_TIMEOUT_MS (or the network failed). `too_large`: the reply passed RESEND_MAX_RESPONSE_BYTES. */
+export type ResendErrorKind = "rate_limited" | "not_found" | "unauthorized" | "http" | "bad_response" | "timeout" | "too_large";
+
+/** Per-request limit for the Received emails API. */
+export const RESEND_TIMEOUT_MS = 10_000;
+/** Largest reply read from Resend. An email we would extract is at most 40,000 characters; this leaves room for HTML. */
+export const RESEND_MAX_RESPONSE_BYTES = 1024 * 1024;
 
 export class ResendInboundError extends Error {
   kind: ResendErrorKind;
@@ -72,6 +78,32 @@ export function parseReceivedEmail(body: unknown): ReceivedEmail | null {
   };
 }
 
+const isTimeout = (e: unknown) => (e as { name?: string } | null)?.name === "TimeoutError";
+
+/** Reads the body up to `max` bytes; throws too_large past that, without reading the rest. */
+async function readLimited(res: Response, max: number): Promise<string> {
+  const declared = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new ResendInboundError("too_large", res.status, "Resend reply too large");
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      throw new ResendInboundError("too_large", res.status, "Resend reply too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export class RealResendInboundClient implements ResendInboundClient {
   constructor(private readonly opts: { fetch: FetchLike; apiKey: string }) {
     if (!opts.apiKey) throw new Error("Resend API key missing");
@@ -79,11 +111,17 @@ export class RealResendInboundClient implements ResendInboundClient {
 
   async getReceivedEmail(id: string): Promise<ReceivedEmail> {
     if (!EMAIL_ID.test(id)) throw new ResendInboundError("bad_response", 0, "invalid email id");
-    const res = await this.opts.fetch(`${RESEND_API}/emails/receiving/${id}`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${this.opts.apiKey}`, Accept: "application/json" },
-      redirect: "error",
-    });
+    let res: Response;
+    try {
+      res = await this.opts.fetch(`${RESEND_API}/emails/receiving/${id}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${this.opts.apiKey}`, Accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
+      });
+    } catch (e) {
+      throw new ResendInboundError("timeout", 0, isTimeout(e) ? "Resend did not answer in time" : "Could not reach Resend");
+    }
     if (!res.ok) {
       const s = res.status;
       if (s === 429) {
@@ -94,7 +132,21 @@ export class RealResendInboundClient implements ResendInboundClient {
       if (s === 401 || s === 403) throw new ResendInboundError("unauthorized", s, `Resend returned ${s}`);
       throw new ResendInboundError("http", s, `Resend returned ${s}`);
     }
-    const parsed = parseReceivedEmail(await res.json().catch(() => null));
+    let raw: string;
+    try {
+      raw = await readLimited(res, RESEND_MAX_RESPONSE_BYTES);
+    } catch (e) {
+      if (e instanceof ResendInboundError) throw e;
+      // The timeout signal also covers reading the body.
+      throw new ResendInboundError(isTimeout(e) ? "timeout" : "bad_response", 0, isTimeout(e) ? "Resend did not answer in time" : "Could not read the Resend reply");
+    }
+    let body: unknown = null;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      body = null;
+    }
+    const parsed = parseReceivedEmail(body);
     if (!parsed || parsed.id !== id) throw new ResendInboundError("bad_response", res.status, "unexpected Resend response");
     return parsed;
   }

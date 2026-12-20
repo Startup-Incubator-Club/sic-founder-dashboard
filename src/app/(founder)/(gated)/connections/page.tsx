@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { pacificDateTimeLabel } from "@/lib/dates";
 import { granolaStatus, listGranolaRuns } from "@/lib/intake/connections";
 import { GRANOLA_CONSENT_V1, GRANOLA_CONSENT_VERSION } from "@/lib/intake/granola/consent";
 import { sourceMode } from "@/lib/intake/mode";
@@ -9,14 +10,8 @@ import { RUN_CODES, runLabel } from "./messages";
 
 export const dynamic = "force-dynamic";
 
-const LA_TIME = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Los_Angeles",
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-const when = (iso: string | null) => (iso ? LA_TIME.format(new Date(iso)) : "not yet");
+/** San Diego time (src/lib/dates.ts). */
+const when = (iso: string | null) => (iso ? pacificDateTimeLabel(iso) || "not yet" : "not yet");
 
 function granolaOn(): boolean {
   try {
@@ -34,6 +29,9 @@ export default async function ConnectionsPage() {
   const [status, runs] = await Promise.all([granolaStatus(ctx), listGranolaRuns(ctx, 20)]);
   const on = granolaOn();
   const live = status && status.status !== "disconnected";
+  // The last disconnect could not delete our webhook at Granola, and nothing here can retry it
+  // (the key is gone): say so until the founder reconnects.
+  const strandedWebhook = status?.status === "disconnected" && status.lastErrorCode === "webhook_delete_failed";
 
   return (
     <main>
@@ -45,6 +43,18 @@ export default async function ConnectionsPage() {
 
       <section>
         <h2>Granola</h2>
+        {strandedWebhook && (
+          <div className="card" role="status" data-testid="stranded-webhook">
+            <p>
+              <strong>Our webhook may still be registered in Granola.</strong> When you disconnected
+              {status.revokedAt ? <> on {when(status.revokedAt)}</> : null}, we could not remove it at Granola.
+            </p>
+            <p className="muted">
+              Delete it in Granola under Settings, Connectors, Webhooks (the one pointing at this hub). Until
+              then Granola keeps trying to send it note events; the hub refuses them and reads nothing.
+            </p>
+          </div>
+        )}
         {live ? (
           <div className="card">
             <p>

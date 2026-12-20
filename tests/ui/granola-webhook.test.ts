@@ -20,6 +20,7 @@ import {
   connectTo,
   draftsOf,
   interviewNote,
+  kindAwareLlm,
   makeTeam,
   noteId,
   seededFake,
@@ -177,5 +178,41 @@ describe("POST /api/webhooks/granola/[connectionId]", { timeout: 60_000 }, () =>
     expect(logged).not.toContain("BODY-MARKER-123");
     expect(logged).not.toContain("Dana");
     expect(logged).not.toContain(secret);
+  });
+
+  it("the same message id delivered to two connections is processed for both (replay key includes the connection)", async () => {
+    const other = await makeTeam("Shared Workspace Team");
+    const otherConn = await connectTo(other, fake);
+    const otherSecret = [...fake.webhooks.values()].find((w) => w.url.endsWith(otherConn))!.signingSecret;
+    vi.mocked(llmFromEnv).mockReturnValue(kindAwareLlm() as unknown as RecordingLlm);
+    const ts = Math.floor(Date.now() / 1000);
+    expect((await deliver({ id: "msg_shared", ts })).status).toBe(200);
+    const sig = signWebhook({ id: "msg_shared", timestamp: ts, body: body(), secret: otherSecret });
+    const res = await deliver({ id: "msg_shared", ts, sig, conn: otherConn });
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toMatchObject({ duplicate: true });
+    await flush();
+    expect(await draftsOf(team.teamId)).toHaveLength(1);
+    expect(await draftsOf(other.teamId)).toHaveLength(1);
+    expect(await eventsCount()).toBe(2);
+    // A replay to either one is still a duplicate.
+    expect(await (await deliver({ id: "msg_shared", ts })).json()).toMatchObject({ duplicate: true });
+  });
+
+  it("a disconnect between accepting the event and processing it: nothing is drafted", async () => {
+    expect((await deliver()).status).toBe(200);
+    expect((await disconnectGranola(team.ctx, { granola: () => fake })).ok).toBe(true);
+    await flush();
+    expect(await draftsOf(team.teamId)).toEqual([]);
+    expect(llm.calls).toBe(0);
+    expect((await admin.from("intake_connections").select("status").eq("id", connId).single()).data!.status).toBe("disconnected");
+  });
+
+  it("a signed webhook-id over 256 characters answers 401", async () => {
+    const id = "m".repeat(257);
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = signWebhook({ id, timestamp: ts, body: body(), secret });
+    expect((await deliver({ id, ts, sig })).status).toBe(401);
+    expect(await eventsCount()).toBe(0);
   });
 });

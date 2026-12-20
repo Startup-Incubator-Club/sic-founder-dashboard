@@ -1,6 +1,7 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmDraft } from "@/lib/intake/drafts";
-import { connectGranola, disconnectGranola } from "@/lib/intake/connections";
+import { connectGranola, disconnectGranola, GRANOLA_KEY_CHECKS_PER_HOUR, granolaStatus, listGranolaFolders } from "@/lib/intake/connections";
 import { GranolaError } from "@/lib/intake/granola/client";
 import { GRANOLA_CONSENT_VERSION } from "@/lib/intake/granola/consent";
 import { processNote } from "@/lib/intake/granola/sync";
@@ -31,6 +32,38 @@ let team: TeamSetup;
 
 const secretsOf = async (teamId: string) =>
   (await admin.from("intake_secrets").select("*").eq("team_id", teamId)).data ?? [];
+
+/** A query builder whose every chained call (.eq, .select ...) ends in a database error. */
+const failed: object = new Proxy(() => undefined, {
+  get(_t, p) {
+    if (p === "then") return (resolve: (v: unknown) => void) => resolve({ data: null, error: { code: "XX000", message: "injected" } });
+    return () => failed;
+  },
+});
+
+/** The service-role client, except that `table.method(...)` fails like a database error. */
+function failingDb(table: string, method: string): SupabaseClient {
+  const real = adminClient();
+  const bind = (o: object, p: string | symbol) => {
+    const v = Reflect.get(o, p);
+    return typeof v === "function" ? v.bind(o) : v;
+  };
+  return new Proxy(real, {
+    get(t, p) {
+      if (p !== "from") return bind(t, p);
+      return (name: string) => {
+        const b = t.from(name);
+        if (name !== table) return b;
+        return new Proxy(b, {
+          get(bt, bp) {
+            if (bp === method) return () => failed;
+            return bind(bt, bp);
+          },
+        });
+      };
+    },
+  }) as SupabaseClient;
+}
 
 beforeEach(async () => {
   stubGranolaEnv();
@@ -66,7 +99,8 @@ describe("connectGranola", { timeout: 60_000 }, () => {
       settings: { folder_id: FOLDER, folder_name: "Interviews", webhook_endpoint_id: hook.id },
     });
     expect(JSON.stringify(conn)).not.toContain(API_KEY);
-    expect((await runsOf(team.teamId)).map((r) => r.error_code)).toEqual(["connected"]);
+    // One key check (throttled, logged) and the connect itself.
+    expect((await runsOf(team.teamId)).map((r) => r.error_code)).toEqual(["key_check", "connected"]);
   });
 
   it("refuses without the current consent version, a bad key, an unknown folder, or when off", async () => {
@@ -114,7 +148,89 @@ describe("connectGranola", { timeout: 60_000 }, () => {
   });
 });
 
+describe("connectGranola rollback", { timeout: 60_000 }, () => {
+  const input = { apiKey: API_KEY, folderId: FOLDER, consentVersion: GRANOLA_CONSENT_VERSION };
+
+  it("storing the secrets fails: the webhook is deleted at Granola, and no secrets or connection rows remain", async () => {
+    const fake = seededFake();
+    const r = await connectGranola(team.ctx, input, { granola: () => fake, db: failingDb("intake_secrets", "upsert") });
+    expect(r).toEqual({ ok: false, code: "failed" });
+    expect(fake.calls.map((c) => c.method)).toEqual(expect.arrayContaining(["createWebhook", "deleteWebhook"]));
+    expect(fake.webhooks.size).toBe(0);
+    expect(await secretsOf(team.teamId)).toEqual([]);
+    expect((await admin.from("intake_connections").select("id").eq("team_id", team.teamId)).data).toEqual([]);
+    // And a clean retry works.
+    await connectTo(team, fake);
+    expect((await connectionOf(team.teamId))!.status).toBe("connected");
+  });
+
+  it("making the connection live fails: same rollback", async () => {
+    const fake = seededFake();
+    const r = await connectGranola(team.ctx, input, { granola: () => fake, db: failingDb("intake_connections", "update") });
+    expect(r).toEqual({ ok: false, code: "failed" });
+    expect(fake.webhooks.size).toBe(0);
+    expect(await secretsOf(team.teamId)).toEqual([]);
+    expect((await admin.from("intake_connections").select("id").eq("team_id", team.teamId)).data).toEqual([]);
+  });
+});
+
+describe("key-check throttle", { timeout: 60_000 }, () => {
+  it(`allows ${GRANOLA_KEY_CHECKS_PER_HOUR} key checks per team per hour, then refuses without calling Granola`, async () => {
+    const fake = seededFake();
+    for (let i = 0; i < GRANOLA_KEY_CHECKS_PER_HOUR; i++) {
+      expect((await listGranolaFolders(team.ctx, { apiKey: API_KEY }, { granola: () => fake })).ok).toBe(true);
+    }
+    const calls = fake.calls.length;
+    expect(await listGranolaFolders(team.ctx, { apiKey: API_KEY }, { granola: () => fake })).toEqual({ ok: false, code: "rate_limited" });
+    expect(
+      await connectGranola(team.ctx, { apiKey: API_KEY, folderId: FOLDER, consentVersion: GRANOLA_CONSENT_VERSION }, { granola: () => fake }),
+    ).toEqual({ ok: false, code: "rate_limited" });
+    expect(fake.calls.length).toBe(calls);
+    // Another team is not affected.
+    const other = await makeTeam("Other");
+    expect((await listGranolaFolders(other.ctx, { apiKey: API_KEY }, { granola: () => fake })).ok).toBe(true);
+    // An hour later it works again.
+    const later = new Date(Date.now() + 3_600_000 + 1000);
+    expect((await listGranolaFolders(team.ctx, { apiKey: API_KEY }, { granola: () => fake, now: later })).ok).toBe(true);
+  });
+
+  it("a malformed key is refused before it counts", async () => {
+    const fake = seededFake();
+    for (let i = 0; i < GRANOLA_KEY_CHECKS_PER_HOUR + 2; i++) {
+      expect(await listGranolaFolders(team.ctx, { apiKey: "x" }, { granola: () => fake })).toEqual({ ok: false, code: "invalid" });
+    }
+    expect((await listGranolaFolders(team.ctx, { apiKey: API_KEY }, { granola: () => fake })).ok).toBe(true);
+  });
+});
+
 describe("disconnectGranola", { timeout: 60_000 }, () => {
+  it("keeps the consent history: a reconnect adds a row, the earlier consent and withdrawal stay", async () => {
+    const fake = seededFake();
+    const first = await connectTo(team, fake);
+    await disconnectGranola(team.ctx, { granola: () => fake });
+    const second = await connectTo(team, fake);
+    const rows = (await admin.from("intake_connections").select("id, status, consented_by, consented_at, revoked_by, revoked_at, consent_version").eq("team_id", team.teamId)).data!;
+    expect(rows).toHaveLength(2);
+    const old = rows.find((r) => r.id === first)!;
+    expect(old).toMatchObject({ status: "disconnected", consented_by: team.founderId, revoked_by: team.founderId, consent_version: GRANOLA_CONSENT_VERSION });
+    expect(old.consented_at).not.toBeNull();
+    expect(old.revoked_at).not.toBeNull();
+    expect(rows.find((r) => r.id === second)).toMatchObject({ status: "connected", revoked_at: null });
+    expect(await granolaStatus(team.ctx)).toMatchObject({ status: "connected", revokedAt: null });
+  });
+
+  it("after a failed webhook delete, the status keeps saying so until a reconnect", async () => {
+    const fake = seededFake();
+    await connectTo(team, fake);
+    fake.failNext(new GranolaError("server", "x", 500));
+    await disconnectGranola(team.ctx, { granola: () => fake });
+    const s = await granolaStatus(team.ctx);
+    expect(s).toMatchObject({ status: "disconnected", lastErrorCode: "webhook_delete_failed" });
+    expect(s!.revokedAt).not.toBeNull();
+    await connectTo(team, fake);
+    expect(await granolaStatus(team.ctx)).toMatchObject({ status: "connected", lastErrorCode: null });
+  });
+
   it("deletes the webhook at Granola BEFORE the secrets, then pending drafts; confirmed entries stay", async () => {
     const fake = seededFake([interviewNote(1), interviewNote(2)]);
     await connectTo(team, fake);

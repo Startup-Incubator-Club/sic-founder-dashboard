@@ -20,6 +20,7 @@ import {
   runsOf,
   seededFake,
   stubGranolaEnv,
+  spendCalls,
   type TeamSetup,
 } from "./granolaFixtures";
 
@@ -121,35 +122,32 @@ describe("processNote (webhook path)", { timeout: 60_000 }, () => {
   it("over the team's extract cap: no model call, a 'capped' sync log line, nothing drafted", async () => {
     const fake = seededFake([interviewNote(1)]);
     await connectTo(team, fake);
-    await admin.from("intake_runs").insert({
-      team_id: team.teamId,
-      source: "chat",
-      status: "ok",
-      started_at: NOW.toISOString(),
-      extract_calls: INTAKE_EXTRACT_CAP_PER_TEAM_DAY,
-    });
+    await spendCalls(team.teamId, INTAKE_EXTRACT_CAP_PER_TEAM_DAY);
     const llm = recordingLlm([]);
     const r = await processNote(team.teamId, noteId(1), { granola: () => fake, llm, now: clock });
-    expect(r).toMatchObject({ outcome: "capped", advance: false, stop: true });
+    expect(r).toMatchObject({ outcome: "capped", code: "cap_team", advance: false, stop: true });
     expect(llm.calls).toBe(0);
     expect(await draftsOf(team.teamId)).toHaveLength(0);
-    expect((await runsOf(team.teamId)).some((x) => x.status === "capped" && x.error_code === "cap")).toBe(true);
+    // intake_reserve wrote the 'capped' line itself; nothing is left running.
+    const runs = await runsOf(team.teamId);
+    expect(runs.some((x) => x.status === "capped" && x.error_code === "cap_team")).toBe(true);
+    expect(runs.some((x) => x.status === "running")).toBe(false);
   });
 
-  it("over the all-teams extract cap (another team used it up): no model call", async () => {
-    const other = await makeTeam("Other Team");
+  it("over the all-teams extract cap (other teams used it up): no model call", async () => {
     const fake = seededFake([interviewNote(1)]);
     await connectTo(team, fake);
-    await admin.from("intake_runs").insert({
-      team_id: other.teamId,
-      source: "chat",
-      status: "ok",
-      started_at: NOW.toISOString(),
-      extract_calls: INTAKE_EXTRACT_CAP_GLOBAL_DAY,
-    });
+    // Each team counts at most its own cap toward the global sum, so it takes several teams.
+    let left = INTAKE_EXTRACT_CAP_GLOBAL_DAY;
+    for (let i = 0; left > 0; i++) {
+      const other = await makeTeam(`Other Team ${i}`);
+      const n = Math.min(left, INTAKE_EXTRACT_CAP_PER_TEAM_DAY);
+      await spendCalls(other.teamId, n);
+      left -= n;
+    }
     const llm = recordingLlm([]);
     const r = await processNote(team.teamId, noteId(1), { granola: () => fake, llm, now: clock });
-    expect(r?.outcome).toBe("capped");
+    expect(r).toMatchObject({ outcome: "capped", code: "cap_global" });
     expect(llm.calls).toBe(0);
   });
 

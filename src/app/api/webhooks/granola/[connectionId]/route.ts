@@ -85,10 +85,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ connect
   const verified = verifyWebhook(raw, req.headers, secret);
   if (!verified.ok) return unauthorized();
 
-  // Replay protection: the first delivery of an id wins.
+  // Replay protection: the first delivery of an id to THIS connection wins. Keyed on
+  // (source, connection_id, event_id): a Standard Webhooks id is the message id, shared by every
+  // endpoint the message goes to. verifyWebhook caps the id at 256 characters, as the table does.
   const seen = await db
     .from("intake_webhook_events")
-    .insert({ source: "granola", event_id: verified.id.slice(0, 200), connection_id: connectionId });
+    .insert({ source: "granola", event_id: verified.id, connection_id: connectionId });
   if (seen.error) {
     if (seen.error.code === "23505") return Response.json({ ok: true, duplicate: true });
     return new Response(null, { status: 500 });
@@ -108,7 +110,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ connect
 
   after(async () => {
     try {
-      await processNote(teamId, noteId);
+      // Only for this connection: if the founder disconnected (or reconnected) since, nothing runs.
+      await processNote(teamId, noteId, { connectionId });
     } catch (e) {
       console.error("granola webhook: processing failed; the sweep will retry:", e instanceof Error ? e.name : "unknown");
     }

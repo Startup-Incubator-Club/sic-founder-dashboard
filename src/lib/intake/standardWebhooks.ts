@@ -10,12 +10,18 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  */
 
 export const WEBHOOK_TOLERANCE_SECONDS = 5 * 60;
+/** Longest `webhook-id` accepted. The replay table stores it whole (0015 checks the same length). */
+export const WEBHOOK_ID_MAX = 256;
+/** Most `v1,<sig>` entries checked in one header (several only while a secret rotates). */
+export const WEBHOOK_SIGNATURES_MAX = 10;
 const SECRET_PREFIX = "whsec_";
 
 export type WebhookHeaders = Headers | Record<string, string | string[] | undefined>;
 
 export type VerifyFailure =
   | "missing_headers"
+  | "bad_id"
+  | "too_many_signatures"
   | "bad_timestamp"
   | "timestamp_too_old"
   | "timestamp_too_new"
@@ -72,6 +78,9 @@ export function verifyWebhook(
   const ts = header(headers, "webhook-timestamp");
   const sigHeader = header(headers, "webhook-signature");
   if (!id || !ts || !sigHeader) return { ok: false, reason: "missing_headers" };
+  if (id.length > WEBHOOK_ID_MAX || !/^[\x21-\x7e]+$/.test(id)) return { ok: false, reason: "bad_id" };
+  const entries = sigHeader.split(" ").filter((e) => e.length > 0);
+  if (entries.length > WEBHOOK_SIGNATURES_MAX) return { ok: false, reason: "too_many_signatures" };
 
   if (!/^\d{1,12}$/.test(ts)) return { ok: false, reason: "bad_timestamp" };
   const timestamp = Number(ts);
@@ -84,7 +93,7 @@ export function verifyWebhook(
   const expected = hmac(key, id, ts, rawBody);
 
   let matched = false;
-  for (const entry of sigHeader.split(" ")) {
+  for (const entry of entries) {
     const comma = entry.indexOf(",");
     if (comma < 0 || entry.slice(0, comma) !== "v1") continue;
     const given = Buffer.from(entry.slice(comma + 1), "base64");

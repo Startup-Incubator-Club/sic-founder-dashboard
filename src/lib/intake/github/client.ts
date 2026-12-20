@@ -90,7 +90,11 @@ export const GITHUB_JSON_HEADERS = {
   "User-Agent": "sic-founder-dashboard",
 } as const;
 
-export type GithubErrorKind = "rate_limited" | "not_found" | "unauthorized" | "http" | "bad_response";
+/** `timeout`: no answer within GITHUB_TIMEOUT_MS (or the network failed); worth retrying later. */
+export type GithubErrorKind = "rate_limited" | "not_found" | "unauthorized" | "http" | "bad_response" | "timeout";
+
+/** Per-request limit for every GitHub call. GitHub wants a webhook reply within 10 s. */
+export const GITHUB_TIMEOUT_MS = 10_000;
 
 export class GithubError extends Error {
   kind: GithubErrorKind;
@@ -103,6 +107,20 @@ export class GithubError extends Error {
     this.kind = kind;
     this.status = status;
     this.resetAt = resetAt;
+  }
+}
+
+/**
+ * `fetch` with a GITHUB_TIMEOUT_MS abort signal. A timeout or a network failure becomes a
+ * GithubError of kind "timeout" (status 0), so a hung socket never holds the function until
+ * maxDuration. Never puts the URL's query or any header in the message.
+ */
+export async function githubFetch(fetch: FetchLike, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS) });
+  } catch (e) {
+    if (e instanceof GithubError) throw e;
+    throw new GithubError("timeout", 0, (e as { name?: string })?.name === "TimeoutError" ? "GitHub did not answer in time" : "Could not reach GitHub");
   }
 }
 
@@ -187,7 +205,7 @@ export class RealGithubClient implements GithubClient {
     const u = new URL(GITHUB_API + path);
     for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
     const url = assertAllowedGithubUrl(u.toString()).toString();
-    const res = await this.opts.fetch(url, {
+    const res = await githubFetch(this.opts.fetch, url, {
       method: "GET",
       headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${this.opts.token}` },
       redirect: "error",
@@ -195,7 +213,9 @@ export class RealGithubClient implements GithubClient {
     if (!res.ok) throw githubErrorFrom(res, this.opts.now?.());
     try {
       return await res.json();
-    } catch {
+    } catch (e) {
+      // The timeout signal also covers reading the body.
+      if ((e as { name?: string })?.name === "TimeoutError") throw new GithubError("timeout", 0, "GitHub did not answer in time");
       throw new GithubError("bad_response", res.status, "GitHub returned invalid JSON");
     }
   }

@@ -15,6 +15,7 @@ import {
   GithubError,
   assertAllowedGithubUrl,
   githubErrorFrom,
+  githubFetch,
   type FetchLike,
 } from "./client";
 
@@ -74,7 +75,7 @@ export async function mintInstallationToken(
 ): Promise<{ token: string; expiresAt: Date }> {
   const id = checkId(installationId, "installation id");
   const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}/access_tokens`).toString();
-  const res = await fetch(url, {
+  const res = await githubFetch(fetch, url, {
     method: "POST",
     headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
     body: JSON.stringify({ permissions: INSTALLATION_TOKEN_PERMISSIONS }),
@@ -105,7 +106,7 @@ export async function exchangeOAuthCode(
 ): Promise<string> {
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(code)) throw new Error("invalid OAuth code");
   const url = assertAllowedGithubUrl(`${GITHUB_WEB}/login/oauth/access_token`).toString();
-  const res = await fetch(url, {
+  const res = await githubFetch(fetch, url, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": GITHUB_JSON_HEADERS["User-Agent"] },
     body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
@@ -137,7 +138,7 @@ export async function verifyUserHasInstallation(
     const url = assertAllowedGithubUrl(
       `${GITHUB_API}/user/installations?per_page=100&page=${page}`,
     ).toString();
-    const res = await fetch(url, {
+    const res = await githubFetch(fetch, url, {
       method: "GET",
       headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${userToken}` },
       redirect: "error",

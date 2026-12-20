@@ -7,11 +7,14 @@
  * so writes to them go through the service role here, and only after the session checks in
  * `founderOf()` (founder role, own team from team_members through ctx.db, consent on file). The
  * team id always comes from the session, never from input. Reads of the founder's own status and
- * sync log, and the deletion of pending drafts on disconnect, go through ctx.db (RLS).
+ * sync log go through ctx.db (RLS). Disconnect's deletions (secrets, pending drafts, hashes, replay
+ * ids) run in one service-role transaction, intake_disconnect (0015), so a sync that is still
+ * running can never store anything after the founder withdrew consent.
  *
  * The pasted API key is never logged, never stored in plain text, never returned to the client
  * and never put in an error message.
  */
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { hasConsented } from "@/lib/consent";
 import type { Ctx } from "@/lib/data/ctx";
@@ -27,6 +30,12 @@ import { decryptSecret, encryptSecret, keyFromEnv, type EncryptionKey } from "./
 export const GRANOLA_BACKFILL_DAYS = 7;
 /** Folder pages read when listing (30 per page). */
 const MAX_FOLDER_PAGES = 10;
+/**
+ * Key checks (find folders, connect) per team per rolling hour. Each check calls Granola with a
+ * pasted key, so without a limit the hub could be used to test keys. Counted from the sync log
+ * ("key_check" lines), so the founder sees each check too.
+ */
+export const GRANOLA_KEY_CHECKS_PER_HOUR = 10;
 
 export type ConnectionErrorCode =
   | "off" // GRANOLA_MODE is off
@@ -40,6 +49,7 @@ export type ConnectionErrorCode =
   | "already_connected"
   | "not_connected"
   | "granola_unavailable" // timeout, 429, 5xx, network: try again later
+  | "rate_limited" // too many key checks this hour
   | "failed";
 
 export type ConnectionResult<T = object> = ({ ok: true } & T) | { ok: false; code: ConnectionErrorCode };
@@ -48,12 +58,16 @@ export type ConnectionDeps = {
   granola?: GranolaFactory;
   env?: NodeJS.ProcessEnv;
   now?: Date;
+  /** Service-role client; tests inject one to simulate a failed write. Default adminClient(). */
+  db?: SupabaseClient;
 };
 
 export type GranolaStatus = {
   status: "connected" | "error" | "disconnected";
   consentVersion: string | null;
   consentedAt: string | null;
+  /** Set on a disconnected row: when consent was withdrawn. */
+  revokedAt: string | null;
   lastSyncAt: string | null;
   lastErrorCode: string | null;
   folderName: string | null;
@@ -117,12 +131,35 @@ function siteUrl(env: NodeJS.ProcessEnv, mode: "fake" | "real"): string | null {
   return site || "http://localhost:3000";
 }
 
-async function logRun(teamId: string, code: string): Promise<void> {
-  const now = new Date().toISOString();
-  const { error } = await adminClient()
+/** A sync log line with no model call: a reservation of 0 calls (always granted), finished at once. */
+async function logRun(db: SupabaseClient, teamId: string, code: string): Promise<void> {
+  const r = await db.rpc("intake_reserve", { p_team: teamId, p_source: "granola", p_sort: 0, p_extract: 0 });
+  const row = (Array.isArray(r.data) ? r.data[0] : r.data) as { run_id: string | null } | undefined;
+  if (r.error || !row?.run_id) {
+    console.error("intake: could not write the sync log:", r.error?.code ?? "no run");
+    return;
+  }
+  const f = await db.rpc("intake_finish_run", { p_run: row.run_id, p_status: "skipped", p_items_read: 0, p_error_code: code });
+  if (f.error) console.error("intake: could not write the sync log:", f.error.code);
+}
+
+/**
+ * Counts and records one key check for the team. False when the team already used its
+ * GRANOLA_KEY_CHECKS_PER_HOUR. Two checks racing may both pass; that is fine for a throttle.
+ */
+async function allowKeyCheck(db: SupabaseClient, teamId: string, now: Date): Promise<boolean> {
+  const since = new Date(now.getTime() - 3_600_000).toISOString();
+  const { count, error } = await db
     .from("intake_runs")
-    .insert({ team_id: teamId, source: "granola", status: "skipped", started_at: now, finished_at: now, error_code: code });
-  if (error) console.error("intake: could not write the sync log:", error.code);
+    .select("id", { count: "exact", head: true })
+    .eq("team_id", teamId)
+    .eq("source", "granola")
+    .eq("error_code", "key_check")
+    .gte("started_at", since);
+  if (error) return false;
+  if ((count ?? 0) >= GRANOLA_KEY_CHECKS_PER_HOUR) return false;
+  await logRun(db, teamId, "key_check");
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -140,6 +177,7 @@ export async function granolaStatus(ctx: Ctx): Promise<GranolaStatus | null> {
     status: row.status as GranolaStatus["status"],
     consentVersion: row.consent_version,
     consentedAt: row.consented_at,
+    revokedAt: row.revoked_at ?? null,
     lastSyncAt: row.last_sync_at,
     lastErrorCode: row.last_error_code,
     folderName: row.folder_name,
@@ -173,9 +211,11 @@ export async function listGranolaFolders(
   const mode = granolaMode(env);
   if (mode === "off") return fail("off");
   if (mode === "bad") return fail("not_configured");
-  if (!(await founderOf(ctx, { requireConsent: true }))) return fail("forbidden");
+  const team = await founderOf(ctx, { requireConsent: true });
+  if (!team) return fail("forbidden");
   const key = ApiKey.safeParse(input.apiKey);
   if (!key.success) return fail("invalid");
+  if (!(await allowKeyCheck(deps.db ?? adminClient(), team, deps.now ?? new Date()))) return fail("rate_limited");
   const client = (deps.granola ?? ((k) => granolaFromEnv(k, env)))(key.data);
   try {
     const folders = await collectAll((cursor) => client.listFolders({ cursor }), MAX_FOLDER_PAGES);
@@ -210,10 +250,17 @@ export async function connectGranola(
   const site = siteUrl(env, mode);
   if (!encKey || !site) return fail("not_configured");
 
-  const db = adminClient();
-  const existing = await db.from("intake_connections").select("id, status").eq("team_id", team).eq("source", "granola").maybeSingle();
+  const db = deps.db ?? adminClient();
+  const existing = await db
+    .from("intake_connections")
+    .select("id")
+    .eq("team_id", team)
+    .eq("source", "granola")
+    .neq("status", "disconnected")
+    .maybeSingle();
   if (existing.error) return fail("failed");
-  if (existing.data && existing.data.status !== "disconnected") return fail("already_connected");
+  if (existing.data) return fail("already_connected");
+  if (!(await allowKeyCheck(db, team, now))) return fail("rate_limited");
 
   const client: GranolaClient = (deps.granola ?? ((k) => granolaFromEnv(k, env)))(key.data);
   let folderName: string;
@@ -227,10 +274,8 @@ export async function connectGranola(
   }
 
   // A reconnect gets a fresh row, so a webhook URL from an earlier connection never matches again.
-  if (existing.data) {
-    const del = await db.from("intake_connections").delete().eq("id", existing.data.id);
-    if (del.error) return fail("failed");
-  }
+  // Earlier, disconnected rows stay: they are the consent record (D7). The new row starts as a
+  // disconnected placeholder (nothing reads it) and goes live only once the secrets are stored.
   const row = await db
     .from("intake_connections")
     .insert({ team_id: team, source: "granola", status: "disconnected" })
@@ -272,13 +317,14 @@ export async function connectGranola(
         })
         .eq("id", connectionId);
   if (updated.error) {
-    // Undo in the same order as disconnect: webhook at Granola first, then the secrets.
+    // Undo in the same order as disconnect: webhook at Granola first, then the secrets. 23505: a
+    // second connect raced this one and went live first (one live row per team and source).
     await client.deleteWebhook(endpoint.id).catch(() => undefined);
     await db.from("intake_secrets").delete().eq("team_id", team).eq("source", "granola");
     await db.from("intake_connections").delete().eq("id", connectionId);
-    return fail("failed");
+    return fail(updated.error.code === "23505" ? "already_connected" : "failed");
   }
-  await logRun(team, "connected");
+  await logRun(db, team, "connected");
   return { ok: true, folderName };
 }
 
@@ -294,15 +340,16 @@ export async function disconnectGranola(
   const team = await founderOf(ctx, { requireConsent: false });
   if (!team) return fail("forbidden");
 
-  const db = adminClient();
+  const db = deps.db ?? adminClient();
   const conn = await db
     .from("intake_connections")
     .select("id, status, settings")
     .eq("team_id", team)
     .eq("source", "granola")
+    .neq("status", "disconnected")
     .maybeSingle();
   if (conn.error) return fail("failed");
-  if (!conn.data || conn.data.status === "disconnected") return fail("not_connected");
+  if (!conn.data) return fail("not_connected");
   const settings = (conn.data.settings ?? {}) as { webhook_endpoint_id?: string };
 
   // 1. Revoke at Granola, with the founder's key, while we still have it.
@@ -326,42 +373,24 @@ export async function disconnectGranola(
       webhookRemoved = true;
     } catch (e) {
       // Already gone at Granola counts as removed. Anything else: carry on (the founder must be
-      // able to leave), and tell them to remove it in Granola; our route rejects it from now on.
+      // able to leave), and tell them to remove it in Granola; our route rejects it from now on,
+      // and the Connections page keeps saying so (last_error_code = webhook_delete_failed).
       if (e instanceof GranolaError && e.kind === "not_found") webhookRemoved = true;
     }
   }
 
-  // 2. Secrets.
-  const delSecrets = await db.from("intake_secrets").delete().eq("team_id", team).eq("source", "granola");
-  if (delSecrets.error) return fail("failed");
-
-  // 3. Pending Granola drafts, through the founder's own client (RLS delete policy). Confirmed
-  //    entries and the contentless stubs of resolved drafts stay (design doc Q7).
-  const delDrafts = await ctx.db
-    .from("intake_drafts")
-    .delete({ count: "exact" })
-    .eq("team_id", team)
-    .eq("source", "granola")
-    .eq("status", "pending");
-  if (delDrafts.error) return fail("failed");
-
-  // 4. Per-item hashes and replay ids for this connection: nothing kept that is no longer needed.
-  await db.from("intake_items").delete().eq("team_id", team).eq("source", "granola");
-  await db.from("intake_webhook_events").delete().eq("connection_id", conn.data.id);
-
-  // 5. Consent withdrawn.
-  const upd = await db
-    .from("intake_connections")
-    .update({
-      status: "disconnected",
-      cursor: null,
-      settings: {},
-      revoked_by: ctx.userId,
-      revoked_at: (deps.now ?? new Date()).toISOString(),
-      last_error_code: webhookRemoved ? null : "webhook_delete_failed",
-    })
-    .eq("id", conn.data.id);
-  if (upd.error) return fail("failed");
-  await logRun(team, "disconnected");
-  return { ok: true, webhookRemoved, draftsDeleted: delDrafts.count ?? 0 };
+  // 2-5, in one transaction (intake_disconnect, 0015): consent withdrawn (the row is marked
+  // disconnected first, under a row lock, so a sync still running stores nothing more), then the
+  // secrets, the pending Granola drafts (confirmed entries and resolved stubs stay, design doc
+  // Q7), the per-item hashes and the replay ids. Team and source come from the connection row.
+  const res = await db.rpc("intake_disconnect", {
+    p_connection: conn.data.id,
+    p_by: ctx.userId,
+    p_webhook_removed: webhookRemoved,
+    p_at: (deps.now ?? new Date()).toISOString(),
+  });
+  if (res.error) return fail("failed");
+  if (res.data === null || res.data === undefined) return fail("not_connected");
+  await logRun(db, team, "disconnected");
+  return { ok: true, webhookRemoved, draftsDeleted: Number(res.data) };
 }

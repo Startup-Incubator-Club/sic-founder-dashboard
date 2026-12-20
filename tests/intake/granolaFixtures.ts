@@ -86,7 +86,12 @@ export async function connectTo(setup: TeamSetup, fake: FakeGranola, now = new D
     { granola: () => fake, now },
   );
   if (!r.ok) throw new Error(`connect failed: ${r.code}`);
-  const { data } = await adminClient().from("intake_connections").select("id").eq("team_id", setup.teamId).single();
+  const { data } = await adminClient()
+    .from("intake_connections")
+    .select("id")
+    .eq("team_id", setup.teamId)
+    .neq("status", "disconnected")
+    .single();
   return data!.id as string;
 }
 
@@ -105,7 +110,52 @@ export async function runsOf(teamId: string) {
   return data ?? [];
 }
 
+/** The team's most recent Granola connection row (earlier, disconnected rows are kept as history). */
 export async function connectionOf(teamId: string) {
-  const { data } = await adminClient().from("intake_connections").select("*").eq("team_id", teamId).maybeSingle();
+  const { data } = await adminClient()
+    .from("intake_connections")
+    .select("*")
+    .eq("team_id", teamId)
+    .order("created_at", { ascending: false })
+    .order("id")
+    .limit(1)
+    .maybeSingle();
   return data;
+}
+
+/** Runs today (real clock: intake_reserve counts the real Pacific day), as the service role. */
+export async function spendCalls(teamId: string, extract: number, sort = 0): Promise<void> {
+  const { error } = await adminClient().from("intake_runs").insert({
+    team_id: teamId,
+    source: "granola",
+    status: "ok",
+    started_at: new Date().toISOString(),
+    finished_at: new Date().toISOString(),
+    sort_calls: sort,
+    extract_calls: extract,
+  });
+  if (error) throw new Error(error.message);
+}
+
+/** A fake model that answers by request kind (sort or extract), so calls can run in parallel. */
+export function kindAwareLlm(opts: { extract?: unknown; onExtract?: () => Promise<void> } = {}) {
+  const client = {
+    calls: 0,
+    sorts: 0,
+    extracts: 0,
+    async complete<T>(args: { schema: { safeParse(v: unknown): { success: boolean; data?: T } } }): Promise<T> {
+      client.calls += 1;
+      const sort = args.schema.safeParse(SORT_INTERVIEW);
+      if (sort.success) {
+        client.sorts += 1;
+        return sort.data as T;
+      }
+      client.extracts += 1;
+      if (opts.onExtract) await opts.onExtract();
+      const out = args.schema.safeParse(opts.extract ?? EXTRACT_INTERVIEW);
+      if (!out.success) throw new Error("fake extract answer does not fit the schema");
+      return out.data as T;
+    },
+  };
+  return client;
 }

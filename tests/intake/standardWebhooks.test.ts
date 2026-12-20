@@ -6,7 +6,7 @@ vi.mock("node:crypto", async (importOriginal) => {
   return { ...actual, timingSafeEqual: vi.fn((a: NodeJS.ArrayBufferView, b: NodeJS.ArrayBufferView) => actual.timingSafeEqual(a, b)) };
 });
 
-import { WEBHOOK_TOLERANCE_SECONDS, secretKey, signWebhook, verifyWebhook } from "@/lib/intake/standardWebhooks";
+import { WEBHOOK_ID_MAX, WEBHOOK_SIGNATURES_MAX, WEBHOOK_TOLERANCE_SECONDS, secretKey, signWebhook, verifyWebhook } from "@/lib/intake/standardWebhooks";
 
 const SECRET = `whsec_${Buffer.from("a-32-byte-signing-key-for-tests!").toString("base64")}`;
 const OLD_SECRET = `whsec_${Buffer.from("the-previous-signing-key-rotated").toString("base64")}`;
@@ -135,6 +135,26 @@ describe("verifyWebhook", () => {
 
   it("checks the timestamp before doing any signature work", () => {
     verifyWebhook(BODY, headers({ "webhook-timestamp": String(TS - 3600) }), SECRET, NOW);
+    expect(crypto.timingSafeEqual).not.toHaveBeenCalled();
+  });
+
+  it("rejects a webhook-id over 256 characters, even when correctly signed (no prefix collisions in the replay table)", () => {
+    expect(WEBHOOK_ID_MAX).toBe(256);
+    const ok = "m".repeat(256);
+    const sig = (id: string) => signWebhook({ id, timestamp: TS, body: BODY, secret: SECRET });
+    expect(verifyWebhook(BODY, { ...headers(), "webhook-id": ok, "webhook-signature": sig(ok) }, SECRET, NOW).ok).toBe(true);
+    const long = "m".repeat(257);
+    expect(verifyWebhook(BODY, { ...headers(), "webhook-id": long, "webhook-signature": sig(long) }, SECRET, NOW)).toEqual({ ok: false, reason: "bad_id" });
+  });
+
+  it("rejects more than 10 signature entries without checking any", () => {
+    expect(WEBHOOK_SIGNATURES_MAX).toBe(10);
+    const good = headers()["webhook-signature"];
+    const ten = [...Array(9).fill("v1,AAAA"), good].join(" ");
+    expect(verifyWebhook(BODY, headers({ "webhook-signature": ten }), SECRET, NOW).ok).toBe(true);
+    vi.mocked(crypto.timingSafeEqual).mockClear();
+    const eleven = [...Array(10).fill("v1,AAAA"), good].join(" ");
+    expect(verifyWebhook(BODY, headers({ "webhook-signature": eleven }), SECRET, NOW)).toEqual({ ok: false, reason: "too_many_signatures" });
     expect(crypto.timingSafeEqual).not.toHaveBeenCalled();
   });
 });
