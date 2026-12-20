@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { disconnectGithub, githubInstallUrl } from "@/lib/intake/github/connect";
+import { disconnectGithub, githubInstallUrl, reconsentGithub } from "@/lib/intake/github/connect";
 import { getCtx } from "@/lib/supabase/server";
 import type { FormState } from "../log/form-state";
 import { GITHUB_MESSAGES } from "./github-messages";
@@ -25,6 +25,15 @@ export async function startGithubInstallAction(_prev: FormState, form: FormData)
   const res = await githubInstallUrl(ctx, { consentVersion: form.get("consent") });
   if (!res.ok) return { ok: false, message: GITHUB_MESSAGES[res.code] };
   redirect(res.url);
+}
+
+/** The consent text changed: the connected founder agrees to the new version. */
+export async function reconsentGithubAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const ctx = await founderCtx();
+  const res = await reconsentGithub(ctx, { consentVersion: form.get("consent") });
+  if (!res.ok) return { ok: false, message: GITHUB_MESSAGES[res.code] };
+  revalidatePath("/connections");
+  return { ok: true, message: "Thanks. GitHub counting carries on under the new text." };
 }
 
 export async function disconnectGithubAction(_prev: FormState, form: FormData): Promise<FormState> {

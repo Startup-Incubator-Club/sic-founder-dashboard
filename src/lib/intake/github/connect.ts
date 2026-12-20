@@ -38,6 +38,7 @@ export type GithubConnectCode =
   | "taken" // the installation is already linked to another team
   | "github_unavailable"
   | "not_connected"
+  | "link_failed" // the installation was linked but the connection could not be saved
   | "failed";
 
 export type GithubDepsIn = { github?: GithubDeps; env?: NodeJS.ProcessEnv; now?: Date };
@@ -245,9 +246,48 @@ export async function completeGithubInstall(
     },
     { onConflict: "team_id,source" },
   );
-  if (conn.error) return { code: "failed" };
+  if (conn.error) {
+    // Undo the installation row we just wrote, so the founder's "nothing was saved" holds. If
+    // that fails too, the row is harmless (sync needs a live connection; a retry re-links it),
+    // and the message says so.
+    if (existing.data) return { code: "link_failed" };
+    const undo = await db.from("github_installations").delete().eq("installation_id", verified.installationId).eq("team_id", team);
+    return { code: undo.error ? "link_failed" : "failed" };
+  }
   await logGithubRun(db, team, now, now, { status: "skipped", code: "connected" });
   return { code: "connected", teamId: team };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Agree again after the consent text changed (a new GITHUB_CONSENT_VERSION).
+
+/**
+ * A connected founder ticks the current consent text again. Records the new version, who and
+ * when; nothing else changes. Until then, syncTeamCounts reads nothing ("consent_outdated").
+ */
+export async function reconsentGithub(
+  ctx: Ctx,
+  input: { consentVersion: unknown },
+  deps: GithubDepsIn = {},
+): Promise<{ ok: true } | { ok: false; code: GithubConnectCode }> {
+  const team = await founderTeam(ctx, { requireConsent: true });
+  if (!team) return { ok: false, code: "forbidden" };
+  if (input.consentVersion !== GITHUB_CONSENT_VERSION) return { ok: false, code: "consent_required" };
+  const db = adminClient();
+  const upd = await db
+    .from("intake_connections")
+    .update({
+      consent_version: GITHUB_CONSENT_VERSION,
+      consented_by: ctx.userId,
+      consented_at: (deps.now ?? new Date()).toISOString(),
+    })
+    .eq("team_id", team)
+    .eq("source", "github")
+    .in("status", ["connected", "error"])
+    .select("id");
+  if (upd.error) return { ok: false, code: "failed" };
+  if ((upd.data ?? []).length === 0) return { ok: false, code: "not_connected" };
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------------------------

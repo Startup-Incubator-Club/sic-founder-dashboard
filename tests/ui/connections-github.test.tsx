@@ -16,14 +16,14 @@ vi.mock("next/navigation", () => ({
 
 import HomePage from "@/app/(founder)/(gated)/page";
 import ConnectionsPage from "@/app/(founder)/(gated)/connections/page";
-import { disconnectGithubAction, startGithubInstallAction } from "@/app/(founder)/(gated)/connections/github-actions";
+import { disconnectGithubAction, reconsentGithubAction, startGithubInstallAction } from "@/app/(founder)/(gated)/connections/github-actions";
 import { GITHUB_MESSAGES, githubNotice } from "@/app/(founder)/(gated)/connections/github-messages";
 import FounderDetailPage from "@/app/staff/founder/[teamId]/page";
 import { GithubWeekly } from "@/components/github/GithubWeekly";
 import { accessWhat } from "@/lib/data/accessLog";
 import { ctxFromClient, type Ctx } from "@/lib/data/ctx";
 import { githubWeeksForStaff, lastWeeks } from "@/lib/data/github";
-import { GITHUB_CONSENT_V1, GITHUB_CONSENT_VERSION, GITHUB_STAFF_NOTICE } from "@/lib/intake/github/consent";
+import { GITHUB_CONSENT_TEXT, GITHUB_CONSENT_VERSION, GITHUB_STAFF_NOTICE } from "@/lib/intake/github/consent";
 import { FakeGithub, setFakeGithub } from "@/lib/intake/github/fromEnv";
 import { syncTeamCounts } from "@/lib/intake/github/sync";
 import { getCtx, serverClient } from "@/lib/supabase/server";
@@ -75,14 +75,19 @@ afterEach(() => {
 
 describe("GitHub consent text", () => {
   it("is versioned, code-blind, names who sees the numbers, and says how to leave", () => {
-    expect(GITHUB_CONSENT_VERSION).toBe("github-v1");
-    expect(GITHUB_CONSENT_V1).toContain(GITHUB_STAFF_NOTICE);
-    const all = GITHUB_CONSENT_V1.join(" ");
+    expect(GITHUB_CONSENT_VERSION).toBe("github-v2");
+    expect(GITHUB_CONSENT_TEXT).toContain(GITHUB_STAFF_NOTICE);
+    const all = GITHUB_CONSENT_TEXT.join(" ");
     expect(all).toMatch(/never read your code, diffs, file contents or commit messages/);
     expect(all).toMatch(/SIC staff and the Keshif partner will see your weekly GitHub numbers/);
     expect(all).toMatch(/merged pull requests, production deployments, active days, issues closed/);
     expect(all).toMatch(/disconnect at any time/);
     expect(all).toMatch(/No AI reads anything from GitHub/);
+    // v2: says what passes through memory and that the account name is stored.
+    expect(all).toMatch(/title and description: they pass through the server's memory/);
+    expect(all).toMatch(/discard them without storing them/);
+    expect(all).toMatch(/the name of the GitHub account or organization you install on/);
+    expect(all).not.toMatch(/We read the dates of/);
     expect(all).not.toMatch(BANNED);
     for (const m of Object.values(GITHUB_MESSAGES)) expect(m).not.toMatch(BANNED);
   });
@@ -93,7 +98,7 @@ describe("/connections: GitHub", { timeout: 60_000 }, () => {
     const page = html(await ConnectionsPage({}));
     expect(page).toContain("<h2>GitHub</h2>");
     expect(page).toContain("Connect GitHub");
-    expect(page).toContain(`<input type="checkbox" required="" name="consent" value="github-v1"/>`);
+    expect(page).toContain(`<input type="checkbox" required="" name="consent" value="github-v2"/>`);
     expect(page).toContain("SIC staff and the Keshif partner will see your weekly GitHub numbers");
   });
 
@@ -132,6 +137,32 @@ describe("/connections: GitHub", { timeout: 60_000 }, () => {
     expect(githubNotice("toString")).toBeNull();
     expect(githubNotice(["connected"])).toBeNull();
     expect(githubNotice("connected")).toEqual({ ok: true, message: GITHUB_MESSAGES.connected });
+  });
+
+  it("a connection agreed under an older text: asked again, nothing read until the founder agrees", async () => {
+    await connectAndCount();
+    await admin.from("intake_connections").update({ consent_version: "github-v1" }).eq("team_id", team.teamId).eq("source", "github");
+    let page = html(await ConnectionsPage({}));
+    expect(page).toContain("We changed what we tell you about GitHub");
+    expect(page).toContain("Agree and keep counting");
+    expect(page).toContain(`value="github-v2"`);
+    expect((await syncTeamCounts(team.teamId, { github: fake.deps() })).stoppedBy).toBe("consent_outdated");
+
+    expect(await reconsentGithubAction({}, form({}))).toEqual({ ok: false, message: GITHUB_MESSAGES.consent_required });
+    expect(await reconsentGithubAction({}, form({ consent: "github-v1" }))).toEqual({ ok: false, message: GITHUB_MESSAGES.consent_required });
+    expect((await reconsentGithubAction({}, form({ consent: GITHUB_CONSENT_VERSION }))).ok).toBe(true);
+    const conn = await admin.from("intake_connections").select("consent_version, consented_by").eq("team_id", team.teamId).single();
+    expect(conn.data).toEqual({ consent_version: "github-v2", consented_by: team.founderId });
+    page = html(await ConnectionsPage({}));
+    expect(page).not.toContain("We changed what we tell you about GitHub");
+    expect((await syncTeamCounts(team.teamId, { github: fake.deps() })).stoppedBy).toBeNull();
+  });
+
+  it("agreeing again needs a live connection", async () => {
+    expect(await reconsentGithubAction({}, form({ consent: GITHUB_CONSENT_VERSION }))).toEqual({
+      ok: false,
+      message: GITHUB_MESSAGES.not_connected,
+    });
   });
 
   it("disconnect needs the tick, then uninstalls and deletes the numbers", async () => {

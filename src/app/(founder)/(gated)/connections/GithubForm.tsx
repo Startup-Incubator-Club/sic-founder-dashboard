@@ -2,7 +2,7 @@
 
 import { useActionState } from "react";
 import type { FormState } from "../log/form-state";
-import { disconnectGithubAction, startGithubInstallAction } from "./github-actions";
+import { disconnectGithubAction, reconsentGithubAction, startGithubInstallAction } from "./github-actions";
 
 function Notice({ state }: { state: FormState }) {
   if (!state.message) return null;
@@ -33,6 +33,31 @@ export function GithubConnectForm({ consent, consentVersion }: { consent: readon
       <Notice state={state} />
       <button type="submit" disabled={pending}>
         {pending ? "Opening GitHub..." : "Connect GitHub"}
+      </button>
+    </form>
+  );
+}
+
+/** The consent text changed since the founder agreed: read the new text and agree again. */
+export function GithubReconsentForm({ consent, consentVersion }: { consent: readonly string[]; consentVersion: string }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(reconsentGithubAction, {});
+  return (
+    <form action={action} className="form">
+      <fieldset>
+        <legend>What changed</legend>
+        <ul className="consent">
+          {consent.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        <label className="radio">
+          <input type="checkbox" name="consent" value={consentVersion} required disabled={state.ok === true} />
+          I have read the new text and agree, including that SIC staff and the Keshif partner see my weekly numbers.
+        </label>
+      </fieldset>
+      <Notice state={state} />
+      <button type="submit" disabled={pending || state.ok === true}>
+        {pending ? "Saving..." : "Agree and keep counting"}
       </button>
     </form>
   );

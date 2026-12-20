@@ -1,8 +1,8 @@
 import type { Ctx } from "@/lib/data/ctx";
 import { githubStatus, listGithubRuns } from "@/lib/intake/github/connect";
-import { GITHUB_CONSENT_V1, GITHUB_CONSENT_VERSION } from "@/lib/intake/github/consent";
+import { GITHUB_CONSENT_TEXT, GITHUB_CONSENT_VERSION } from "@/lib/intake/github/consent";
 import { githubMode } from "@/lib/intake/github/fromEnv";
-import { GithubConnectForm, GithubDisconnectForm } from "./GithubForm";
+import { GithubConnectForm, GithubDisconnectForm, GithubReconsentForm } from "./GithubForm";
 import { GITHUB_RUN_CODES, githubNotice } from "./github-messages";
 
 const LA_TIME = new Intl.DateTimeFormat("en-US", {
@@ -57,6 +57,15 @@ export async function GithubSection({ ctx, notice }: { ctx: Ctx; notice?: string
             To change which repositories count, edit the SIC App&apos;s repository access in your GitHub settings.
           </p>
           {!on && <p className="muted">GitHub counting is switched off for now; nothing new is read.</p>}
+          {status.consentVersion !== GITHUB_CONSENT_VERSION && (
+            <>
+              <p role="alert" className="error">
+                We changed what we tell you about GitHub. Nothing new is read from GitHub until you read the new
+                text and agree again.
+              </p>
+              <GithubReconsentForm consent={GITHUB_CONSENT_TEXT} consentVersion={GITHUB_CONSENT_VERSION} />
+            </>
+          )}
           <GithubDisconnectForm />
         </div>
       ) : on ? (
@@ -65,7 +74,7 @@ export async function GithubSection({ ctx, notice }: { ctx: Ctx; notice?: string
             <strong>Not connected.</strong> Install the SIC GitHub App on the repositories you choose, and the hub
             counts merged pull requests, production deployments, active days and closed issues each week.
           </p>
-          <GithubConnectForm consent={GITHUB_CONSENT_V1} consentVersion={GITHUB_CONSENT_VERSION} />
+          <GithubConnectForm consent={GITHUB_CONSENT_TEXT} consentVersion={GITHUB_CONSENT_VERSION} />
         </div>
       ) : (
         <div className="card">

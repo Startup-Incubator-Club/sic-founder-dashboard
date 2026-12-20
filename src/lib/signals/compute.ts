@@ -5,7 +5,7 @@ import { daysUntilPacific } from "@/lib/dates";
 import type { NudgeTrigger } from "@/lib/data/types";
 import { checklist } from "@/lib/gates/checklist";
 import { GATE_DAYS, type Tier } from "@/lib/gates/tiers";
-import { daysSinceNewest, newestActivity, riskOf, type RiskInput } from "@/lib/staff/risk";
+import { GITHUB_COUNTS_AS_ACTIVITY, daysSinceNewest, newestActivity, riskOf, type RiskInput } from "@/lib/staff/risk";
 import { STAFF_REASON } from "./labels";
 
 /** A gate day this many Pacific days away or fewer, with items missing, is a signal. */
@@ -17,7 +17,8 @@ export type Trigger = NudgeTrigger;
 
 export type Signal =
   | { trigger: "checklist_complete"; facts: { tier: number; met: number; total: number; days_to_gate: number | null } }
-  | { trigger: "stalled"; facts: { days_since_last_entry: number } }
+  // github: 1 when the founder's shared GitHub activity counted towards the date (wording only).
+  | { trigger: "stalled"; facts: { days_since_last_entry: number; github?: number } }
   | { trigger: "gate_soon"; facts: { tier: number; days_to_gate: number; missing: number; total: number } }
   | { trigger: "meeting_requested"; facts: { days_since_asked: number } };
 
@@ -69,7 +70,10 @@ export function computeSignals(
     if (newest !== null) {
       out.push({
         trigger: "stalled",
-        facts: { days_since_last_entry: daysSinceNewest(newest, now) },
+        facts: {
+          days_since_last_entry: daysSinceNewest(newest, now),
+          ...(GITHUB_COUNTS_AS_ACTIVITY && data.githubLastActiveOn ? { github: 1 } : {}),
+        },
       });
     }
   }

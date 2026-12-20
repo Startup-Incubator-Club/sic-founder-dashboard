@@ -1,9 +1,19 @@
 import { after } from "next/server";
 import { z } from "zod";
 import { isProductionEnvironment } from "@/lib/intake/github/client";
-import { githubMode } from "@/lib/intake/github/fromEnv";
+import { githubFromEnv, githubMode } from "@/lib/intake/github/fromEnv";
 import { parseDeliveryId, verifyGithubSignature } from "@/lib/intake/github/verify";
-import { removeInstallation, syncTeamCounts, teamOfInstallation, updateRepoIds, weeksToCover } from "@/lib/intake/github/sync";
+import {
+  GITHUB_RECOUNT_DEBOUNCE_MS,
+  installationStateAtGithub,
+  linkedInstallation,
+  removeInstallation,
+  suspendInstallation,
+  syncTeamCounts,
+  unsuspendInstallation,
+  updateRepoIds,
+  weeksToCover,
+} from "@/lib/intake/github/sync";
 import { adminClient } from "@/lib/supabase/admin";
 
 /**
@@ -15,13 +25,21 @@ import { adminClient } from "@/lib/supabase/admin";
  * replay protection, and acts only on installations it already knows (linked through the install
  * callback). The team always comes from our installation row, never from the payload.
  *
- * GitHub allows 10 s for a reply and does not retry failures, so recounting runs in after() and
- * the sweep three times a day reconciles anything missed.
+ * GitHub allows 10 s for a reply and does not retry failures by itself (a manual "Redeliver"
+ * reuses the delivery id), so recounting runs in after() and the sweep three times a day
+ * reconciles anything missed. When handling fails after the delivery id was recorded, the
+ * record is deleted before answering 500, so a redelivery is processed, not taken for a replay.
  *
- * Handled: installation deleted/suspend (removed, and the team disconnected when it was the
- * last one), installation_repositories added/removed (repo ids), pull_request closed+merged,
- * issues closed, deployment_status success in production (recount the affected weeks). Every
- * other event answers 200 and does nothing. Never logs the body or headers.
+ * GitHub signs the body only, not X-GitHub-Delivery, so a captured body could be replayed under
+ * a new id. Recounts read the API, so that changes nothing for them. installation deleted,
+ * suspend and unsuspend are acted on only when GitHub's own answer (GET /app/installations/{id},
+ * App JWT) agrees: 404 or suspended_at for deleted/suspend, active for unsuspend.
+ *
+ * Handled: installation deleted (removed, and the team disconnected when it was the last one),
+ * suspend (paused, consent kept) and unsuspend (resumed if still ours), installation_repositories
+ * added/removed (repo ids), pull_request closed+merged, issues closed, deployment_status success
+ * in production (recount the affected weeks, debounced). Every other event answers 200 and does
+ * nothing. Never logs the body or headers.
  *
  * Answers: 404 when GITHUB_APP_MODE is off; 401 on any signature problem or when the secret is
  * unset; 400 without a delivery id; 413 for an oversized body; 200 otherwise.
@@ -93,14 +111,18 @@ export async function POST(req: Request): Promise<Response> {
   if (!installationId) return ok({ ignored: true });
 
   const db = adminClient();
-  let known;
+  let linked;
   try {
-    known = await teamOfInstallation(installationId, db);
+    linked = await linkedInstallation(installationId, db);
   } catch {
     return new Response(null, { status: 500 });
   }
-  // Installations we never linked (someone installed the App without the hub's flow): nothing to do.
-  if (!known) return ok({ ignored: true });
+  // Installations we never linked (someone installed the App without the hub's flow), or whose
+  // team is no longer connected: nothing to do. A paused (suspended) one only hears unsuspend
+  // and deleted.
+  const lifecycle = event === "installation" && ["deleted", "suspend", "unsuspend"].includes(payload.action ?? "");
+  if (!linked || (linked.removed && !lifecycle)) return ok({ ignored: true });
+  const known = linked;
 
   // Replay protection: the first delivery of an id wins.
   const seen = await db
@@ -110,11 +132,32 @@ export async function POST(req: Request): Promise<Response> {
     if (seen.error.code === "23505") return ok({ duplicate: true });
     return new Response(null, { status: 500 });
   }
+  /** Handling failed: forget the delivery id so GitHub's "Redeliver" (same id) is processed. */
+  const fail = async (): Promise<Response> => {
+    const undo = await db.from("intake_webhook_events").delete().eq("source", "github").eq("event_id", delivery);
+    if (undo.error) console.error("github webhook: could not release the delivery id:", undo.error.code);
+    return new Response(null, { status: 500 });
+  };
 
   try {
-    if (event === "installation" && (payload.action === "deleted" || payload.action === "suspend")) {
-      await removeInstallation(installationId, { db });
-      return ok();
+    if (lifecycle) {
+      const state = await installationStateAtGithub(githubFromEnv(), installationId);
+      const action = payload.action;
+      if (state === "gone" && (action === "deleted" || action === "suspend")) {
+        await removeInstallation(installationId, { db });
+        return ok();
+      }
+      if (state === "suspended" && (action === "deleted" || action === "suspend")) {
+        await suspendInstallation(installationId, { db });
+        return ok();
+      }
+      if (state === "active" && action === "unsuspend") {
+        const teamId = await unsuspendInstallation(installationId, { db });
+        if (teamId) after(() => recount(teamId, null, false));
+        return ok();
+      }
+      console.error(`github webhook: installation ${action} not confirmed by GitHub (${state}); ignored`);
+      return ok({ ignored: true });
     }
     if (event === "installation_repositories" && (payload.action === "added" || payload.action === "removed")) {
       const teamId = await updateRepoIds(
@@ -125,22 +168,25 @@ export async function POST(req: Request): Promise<Response> {
         },
         { db },
       );
-      if (teamId) after(() => recount(teamId, null));
+      if (teamId) after(() => recount(teamId, null, false));
       return ok();
     }
   } catch {
-    return new Response(null, { status: 500 });
+    return fail();
   }
 
   const counted = countedEvent(event, payload);
   if (!counted) return ok({ ignored: true });
-  after(() => recount(known.teamId, counted.at));
+  after(() => recount(known.teamId, counted.at, true));
   return ok();
 }
 
-async function recount(teamId: string, at: string | null): Promise<void> {
+async function recount(teamId: string, at: string | null, debounce: boolean): Promise<void> {
   try {
-    await syncTeamCounts(teamId, { weeks: at ? weeksToCover(at, new Date()) : undefined });
+    await syncTeamCounts(teamId, {
+      weeks: at ? weeksToCover(at, new Date()) : undefined,
+      debounceMs: debounce ? GITHUB_RECOUNT_DEBOUNCE_MS : undefined,
+    });
   } catch (e) {
     console.error("github webhook: recount failed; the sweep will retry:", e instanceof Error ? e.name : "unknown");
   }

@@ -56,7 +56,15 @@ security definer
 set search_path = public
 as $$
   select coalesce(
-    (auth.uid() is null or public.can_see_team(github_counts_shared.p_team))
+    -- The service role (no auth.uid()) for the cron; otherwise founders of the team and
+    -- staff/keshif who can see it. Reviewers never learn whether a team connected GitHub.
+    (
+      auth.uid() is null
+      or (
+        public.can_see_team(github_counts_shared.p_team)
+        and (public.is_team_member(github_counts_shared.p_team) or public.auth_role() in ('staff', 'keshif'))
+      )
+    )
     and exists (
       select 1 from public.intake_connections c
       where c.team_id = github_counts_shared.p_team
@@ -133,3 +141,125 @@ $$;
 
 revoke execute on function github_installation_summary(uuid) from public, anon;
 grant execute on function github_installation_summary(uuid) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- github_sync_state: one row per team, timestamps only (service role only).
+-- Webhook recounts are debounced against it, and github_write_counts() refuses to
+-- let a recount that started earlier overwrite counts written by one that started
+-- later (recounts can finish out of order). Disconnect moves written_started_at to
+-- the disconnect time, so a recount still in flight then cannot write afterwards.
+-- ---------------------------------------------------------------------------
+
+create table github_sync_state (
+  team_id uuid primary key references teams (id) on delete cascade,
+  -- Newest recount that claimed a start.
+  last_started_at timestamptz,
+  -- Newest recount that wrote its counts.
+  last_finished_at timestamptz,
+  -- Start time of the recount whose counts are stored (the fence).
+  written_started_at timestamptz
+);
+
+revoke all on github_sync_state from anon;
+revoke all on github_sync_state from authenticated;
+alter table github_sync_state enable row level security;
+-- No policies: service role only.
+
+-- Claims a recount start for p_team at p_started. With p_min_gap_seconds > 0 (webhook
+-- recounts) it refuses when another recount started, or one finished, within that many
+-- seconds before p_started. Returns whether the caller may go ahead.
+create function github_claim_sync(p_team uuid, p_started timestamptz, p_min_gap_seconds int)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  s public.github_sync_state;
+  gap interval := make_interval(secs => greatest(coalesce(p_min_gap_seconds, 0), 0));
+begin
+  insert into public.github_sync_state (team_id) values (p_team) on conflict (team_id) do nothing;
+  select * into s from public.github_sync_state where team_id = p_team for update;
+  if p_min_gap_seconds > 0 and (
+    (s.last_started_at is not null and s.last_started_at > p_started - gap)
+    or (s.last_finished_at is not null and s.last_finished_at > p_started - gap)
+  ) then
+    return false;
+  end if;
+  update public.github_sync_state
+    set last_started_at = greatest(coalesce(last_started_at, p_started), p_started)
+    where team_id = p_team;
+  return true;
+end
+$$;
+
+revoke execute on function github_claim_sync(uuid, timestamptz, int) from public, anon, authenticated;
+grant execute on function github_claim_sync(uuid, timestamptz, int) to service_role;
+
+-- Writes one recount's weeks in one transaction: upserts p_rows, then deletes the
+-- weeks from p_from on that are not in p_rows (an item can leave a week). Nothing
+-- changes when the connection is no longer live, or when a recount that started
+-- later has already written. Returns whether it wrote.
+create function github_write_counts(
+  p_team uuid,
+  p_started timestamptz,
+  p_finished timestamptz,
+  p_from date,
+  p_rows jsonb
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  s public.github_sync_state;
+begin
+  if jsonb_typeof(p_rows) is distinct from 'array' then
+    raise exception 'p_rows must be an array' using errcode = '22023';
+  end if;
+  insert into public.github_sync_state (team_id) values (p_team) on conflict (team_id) do nothing;
+  select * into s from public.github_sync_state where team_id = p_team for update;
+  if s.written_started_at is not null and s.written_started_at > p_started then
+    return false;
+  end if;
+  if not exists (
+    select 1 from public.intake_connections c
+    where c.team_id = p_team and c.source = 'github' and c.status in ('connected', 'error')
+  ) then
+    return false;
+  end if;
+
+  insert into public.github_weekly_counts
+    (team_id, week_start, merged_prs, production_deployments, active_days, issues_closed, last_active_on, updated_at)
+  select p_team, r.week_start, r.merged_prs, r.production_deployments, r.active_days, r.issues_closed,
+         r.last_active_on, p_finished
+  from jsonb_to_recordset(p_rows) as r(
+    week_start date, merged_prs int, production_deployments int, active_days int, issues_closed int,
+    last_active_on date
+  )
+  on conflict (team_id, week_start) do update set
+    merged_prs = excluded.merged_prs,
+    production_deployments = excluded.production_deployments,
+    active_days = excluded.active_days,
+    issues_closed = excluded.issues_closed,
+    last_active_on = excluded.last_active_on,
+    updated_at = excluded.updated_at;
+
+  delete from public.github_weekly_counts c
+  where c.team_id = p_team
+    and c.week_start >= p_from
+    and c.week_start not in (
+      select (e ->> 'week_start')::date from jsonb_array_elements(p_rows) e where e ? 'week_start'
+    );
+
+  update public.github_sync_state
+    set written_started_at = p_started,
+        last_finished_at = greatest(coalesce(last_finished_at, p_finished), p_finished)
+    where team_id = p_team;
+  return true;
+end
+$$;
+
+revoke execute on function github_write_counts(uuid, timestamptz, timestamptz, date, jsonb) from public, anon, authenticated;
+grant execute on function github_write_counts(uuid, timestamptz, timestamptz, date, jsonb) to service_role;

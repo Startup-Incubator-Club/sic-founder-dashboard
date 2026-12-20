@@ -87,6 +87,7 @@ export async function resetDb(): Promise<void> {
     ["intake_drafts", "id"],
     ["github_weekly_counts", "team_id"],
     ["github_installations", "id"],
+    ["github_sync_state", "team_id"],
     ["intake_runs", "id"],
     ["intake_webhook_events", "event_id", "~never~"],
     ["intake_items", "team_id"],

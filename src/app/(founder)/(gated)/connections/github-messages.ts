@@ -15,6 +15,8 @@ export const GITHUB_MESSAGES: Record<GithubConnectCode, string> = {
   taken: "That GitHub installation is already connected to another team.",
   github_unavailable: "GitHub did not answer. Nothing was saved; please try again in a few minutes.",
   not_connected: "GitHub is not connected.",
+  link_failed:
+    "GitHub was linked but we could not finish connecting, so nothing is counted yet. Press Connect GitHub again; it picks up the same installation.",
   failed: "That did not go through. Nothing was saved; please try again.",
 };
 
@@ -29,6 +31,8 @@ export const GITHUB_RUN_CODES: Record<string, string> = {
   connected: "Connected",
   disconnected: "Disconnected",
   github_uninstalled: "The App was uninstalled on GitHub",
+  github_suspended: "The App was suspended on GitHub; nothing is counted until it is unsuspended, or reconnect",
+  github_unsuspended: "The App was unsuspended on GitHub; counting again",
   uninstall_failed: "Could not uninstall the App at GitHub; remove it in your GitHub settings",
   github_unauthorized: "GitHub refused access; reconnect",
   github_not_found: "The installation is gone at GitHub; reconnect",

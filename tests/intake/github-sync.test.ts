@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { githubLastActiveOn } from "@/lib/data/github";
 import { disconnectGithub } from "@/lib/intake/github/connect";
 import { FakeGithub, setFakeGithub } from "@/lib/intake/github/fromEnv";
+import { GithubError } from "@/lib/intake/github/client";
 import {
+  GITHUB_RECOUNT_DEBOUNCE_MS,
   GITHUB_SWEEP_WEEKS,
+  installationStateAtGithub,
   removeInstallation,
   sweepAllGithub,
   syncTeamCounts,
@@ -124,6 +127,133 @@ describe("syncTeamCounts", { timeout: 60_000 }, () => {
   });
 });
 
+/** The admin client, except that one RPC answers with a database error. */
+const failingRpc = (name: string) =>
+  new Proxy(admin, {
+    get(target, key) {
+      if (key === "rpc") {
+        return (fn: string, args?: Record<string, unknown>) =>
+          fn === name ? Promise.resolve({ data: null, error: { code: "XX000", message: "boom" } }) : target.rpc(fn, args);
+      }
+      return Reflect.get(target, key);
+    },
+  });
+const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000);
+
+describe("writing counts (one transaction, newest recount wins)", { timeout: 60_000 }, () => {
+  it("a failed write leaves the old counts, last active day included", async () => {
+    await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => NOW });
+    const before = await countsOf(team.teamId);
+    expect(before).toHaveLength(2);
+    fake.clients.delete(41);
+    fake.installations[0].data!["team-a/app"].pulls = [];
+    const r = await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => minutes(1), db: failingRpc("github_write_counts") });
+    expect(r.stoppedBy).toBe("db_failed");
+    expect(await countsOf(team.teamId)).toEqual(before);
+  });
+
+  it("in the database, a bad row rolls back the whole write: nothing upserted, nothing deleted", async () => {
+    await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => NOW });
+    const before = await countsOf(team.teamId);
+    const r = await admin.rpc("github_write_counts", {
+      p_team: team.teamId,
+      p_started: minutes(5).toISOString(),
+      p_finished: minutes(5).toISOString(),
+      p_from: "2026-10-26",
+      p_rows: [{ week_start: "2026-12-14", merged_prs: 1, production_deployments: 0, active_days: 9, issues_closed: 0, last_active_on: "2026-12-15" }],
+    });
+    expect(r.error).not.toBeNull();
+    expect(await countsOf(team.teamId)).toEqual(before);
+  });
+
+  it("a recount that started earlier cannot overwrite one that started later", async () => {
+    // The later recount writes first...
+    expect((await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => minutes(10) })).stoppedBy).toBeNull();
+    const newer = await countsOf(team.teamId);
+    // ...then an older one, which read GitHub before an item went away, finishes.
+    fake.clients.delete(41);
+    fake.installations[0].data!["team-a/app"].pulls!.push({ id: 999, number: 99, mergedAt: NOW.toISOString() });
+    const r = await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => minutes(5) });
+    expect(r.stoppedBy).toBe("superseded");
+    expect(await countsOf(team.teamId)).toEqual(newer);
+  });
+
+  it("webhook recounts are debounced: skipped within 2 minutes of another, run after", async () => {
+    expect(GITHUB_RECOUNT_DEBOUNCE_MS).toBe(120_000);
+    await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => NOW });
+    const deb = { github: fake.deps(), debounceMs: GITHUB_RECOUNT_DEBOUNCE_MS };
+    expect((await syncTeamCounts(team.teamId, { ...deb, now: () => minutes(1) })).stoppedBy).toBe("debounced");
+    expect((await syncTeamCounts(team.teamId, { ...deb, now: () => minutes(3) })).stoppedBy).toBeNull();
+    // The sweep is never debounced.
+    expect((await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => minutes(3.5) })).stoppedBy).toBeNull();
+  });
+
+  it("a recount in flight when the founder disconnects cannot write counts back", async () => {
+    await disconnectGithub(team.ctx, { github: fake.deps(), now: minutes(2) });
+    fake.deleted.clear();
+    expect(await connectGithubTo(team, fake, 41)).toBe("connected");
+    // Started before the disconnect, finishing now.
+    expect((await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => minutes(1) })).stoppedBy).toBe("superseded");
+    expect(await countsOf(team.teamId)).toEqual([]);
+  });
+
+  it("github_claim_sync and github_write_counts are service role only", async () => {
+    const at = NOW.toISOString();
+    const calls = {
+      github_claim_sync: { p_team: team.teamId, p_started: at, p_min_gap_seconds: 0 },
+      github_write_counts: { p_team: team.teamId, p_started: at, p_finished: at, p_from: "2026-12-14", p_rows: [] },
+    };
+    for (const [fn, args] of Object.entries(calls)) {
+      const r = await team.ctx.db.rpc(fn, args);
+      expect(r.error?.code, fn).toBe("42501");
+      // The same call works for the service role.
+      expect((await admin.rpc(fn, args)).error, fn).toBeNull();
+    }
+    expect((await team.ctx.db.from("github_sync_state").select("*")).error).not.toBeNull();
+  });
+});
+
+describe("installationStateAtGithub", { timeout: 60_000 }, () => {
+  it("asks GitHub with the App JWT: active, suspended or gone; throws on other failures", async () => {
+    expect(await installationStateAtGithub(fake.deps(), 41)).toBe("active");
+    expect(fake.requests).toContain("GET /app/installations/41");
+    fake.suspended.add(41);
+    expect(await installationStateAtGithub(fake.deps(), 41)).toBe("suspended");
+    fake.deleted.add(41);
+    expect(await installationStateAtGithub(fake.deps(), 41)).toBe("gone");
+    fake.getStatus = 500;
+    await expect(installationStateAtGithub(fake.deps(), 41)).rejects.toBeInstanceOf(GithubError);
+    await expect(installationStateAtGithub({ ...fake.deps(), appJwt: () => "wrong" }, 42)).rejects.toBeInstanceOf(GithubError);
+  });
+
+  it("the sweep: a 404 on the installation token, confirmed by GitHub, disconnects the team", async () => {
+    await syncTeamCounts(team.teamId, { github: fake.deps(), now: () => NOW });
+    fake.deleted.add(41);
+    const gone = {
+      ...fake.deps(),
+      clientFor: async () => {
+        throw new GithubError("not_found", 404, "x");
+      },
+    };
+    const r = await syncTeamCounts(team.teamId, { github: gone, now: () => minutes(5) });
+    expect(r.stoppedBy).toBe("github_uninstalled");
+    expect(await countsOf(team.teamId)).toEqual([]);
+    expect((await admin.from("intake_connections").select("status").eq("team_id", team.teamId).single()).data!.status).toBe("disconnected");
+  });
+
+  it("the sweep: a 404 on the token while GitHub still lists the installation only marks an error", async () => {
+    const flaky = {
+      ...fake.deps(),
+      clientFor: async () => {
+        throw new GithubError("not_found", 404, "x");
+      },
+    };
+    const r = await syncTeamCounts(team.teamId, { github: flaky, now: () => NOW });
+    expect(r.stoppedBy).toBe("github_not_found");
+    expect((await admin.from("intake_connections").select("status").eq("team_id", team.teamId).single()).data!.status).toBe("error");
+  });
+});
+
 describe("sweepAllGithub", { timeout: 60_000 }, () => {
   it("sweeps every connected team; one team's failure does not stop the others", async () => {
     const b = await makeTeam("Team B");
@@ -184,6 +314,14 @@ describe("disconnect (D7)", { timeout: 60_000 }, () => {
     expect(conn.data!.status).toBe("disconnected");
     expect(conn.data!.revoked_by).toBe(team.founderId);
     expect(await disconnectGithub(team.ctx, { github: fake.deps() })).toEqual({ ok: false, code: "not_connected" });
+  });
+
+  it("keeps replay ids, so a captured delivery id stays a duplicate after a reconnect", async () => {
+    const conn = await admin.from("intake_connections").select("id").eq("team_id", team.teamId).single();
+    const ev = await admin.from("intake_webhook_events").insert({ source: "github", event_id: "11111111-1111-4111-8111-111111111111", connection_id: conn.data!.id });
+    expect(ev.error).toBeNull();
+    await disconnectGithub(team.ctx, { github: fake.deps() });
+    expect((await admin.from("intake_webhook_events").select("event_id")).data).toHaveLength(1);
   });
 
   it("still disconnects when GitHub refuses the uninstall, and says so", async () => {

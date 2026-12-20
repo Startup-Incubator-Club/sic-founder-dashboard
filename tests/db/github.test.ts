@@ -34,7 +34,7 @@ async function connect(team: string, by: string, share: boolean) {
       team_id: team,
       source: "github",
       status: "connected",
-      consent_version: "github-v1",
+      consent_version: "github-v2",
       consented_by: by,
       consented_at: new Date().toISOString(),
       settings: share ? { share_counts_with_staff: true } : {},
@@ -189,6 +189,32 @@ describe("GitHub installations and weekly counts (0016)", { timeout: 60_000 }, (
     // Founder A cannot learn anything about team B.
     expect((await (await asUser(founderA)).rpc("github_counts_shared", { p_team: teamB })).data).toBe(false);
     expect((await anon().rpc("github_counts_shared", { p_team: teamB })).error).not.toBeNull();
+  });
+
+  it("github_counts_shared tells reviewers nothing, conflicted or not; founders and staff/keshif get the answer", async () => {
+    await seed({ shareA: true });
+    for (const r of [reviewer, conflicted]) {
+      for (const t of [teamA, teamB]) {
+        const res = await (await asUser(r)).rpc("github_counts_shared", { p_team: t });
+        expect(res.error).toBeNull();
+        expect(res.data).toBe(false);
+      }
+    }
+    expect((await (await asUser(founderA)).rpc("github_counts_shared", { p_team: teamA })).data).toBe(true);
+    expect((await (await asUser(keshif)).rpc("github_counts_shared", { p_team: teamA })).data).toBe(true);
+    expect((await adminClient().rpc("github_counts_shared", { p_team: teamA })).data).toBe(true);
+  });
+
+  it("github_sync_state is service role only", async () => {
+    await seed({ shareA: true });
+    const w = await adminClient().from("github_sync_state").insert({ team_id: teamA, last_started_at: new Date().toISOString() });
+    expect(w.error).toBeNull();
+    for (const u of [founderA, staff, keshif, reviewer]) {
+      const c = await asUser(u);
+      expectCode((await c.from("github_sync_state").select("*")).error, PERMISSION_DENIED);
+      expectCode((await c.from("github_sync_state").insert({ team_id: teamA })).error, PERMISSION_DENIED);
+    }
+    expect((await anon().from("github_sync_state").select("*")).error).not.toBeNull();
   });
 
   it("github_installation_summary: founders of the team only; login and repo count, no ids", async () => {

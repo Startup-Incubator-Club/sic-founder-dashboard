@@ -74,7 +74,7 @@ export async function mintInstallationToken(
   installationId: number | string,
 ): Promise<{ token: string; expiresAt: Date }> {
   const id = checkId(installationId, "installation id");
-  const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}/access_tokens`).toString();
+  const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}/access_tokens`, "POST").toString();
   const res = await githubFetch(fetch, url, {
     method: "POST",
     headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
@@ -105,7 +105,7 @@ export async function exchangeOAuthCode(
   code: string,
 ): Promise<string> {
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(code)) throw new Error("invalid OAuth code");
-  const url = assertAllowedGithubUrl(`${GITHUB_WEB}/login/oauth/access_token`).toString();
+  const url = assertAllowedGithubUrl(`${GITHUB_WEB}/login/oauth/access_token`, "POST").toString();
   const res = await githubFetch(fetch, url, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": GITHUB_JSON_HEADERS["User-Agent"] },
@@ -260,7 +260,7 @@ export async function deleteInstallation(
   installationId: number | string,
 ): Promise<void> {
   const id = checkId(installationId, "installation id");
-  const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}`).toString();
+  const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}`, "DELETE").toString();
   const res = await fetch(url, {
     method: "DELETE",
     headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${jwt}` },

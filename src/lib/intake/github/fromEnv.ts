@@ -92,6 +92,10 @@ export class FakeGithub {
   readonly deleted = new Set<number>();
   /** Set to make DELETE /app/installations/{id} fail with this status. */
   deleteStatus: number | null = null;
+  /** Installations GitHub reports as suspended (GET /app/installations/{id} shows suspended_at). */
+  readonly suspended = new Set<number>();
+  /** Set to make GET /app/installations/{id} fail with this status. */
+  getStatus: number | null = null;
   /** The user token the OAuth exchange hands out. */
   readonly userToken = "ghu_fakeUserToken0123456789";
   readonly installationToken = "ghs_fakeInstallToken0123456789";
@@ -127,6 +131,14 @@ export class FakeGithub {
     const m = /^\/app\/installations\/(\d+)(\/access_tokens)?$/.exec(u.pathname);
     if (m && m[2] && method === "POST") {
       return json({ token: this.installationToken, expires_at: new Date(Date.now() + 3_600_000).toISOString() }, 201);
+    }
+    if (m && !m[2] && method === "GET") {
+      if (new Headers(init?.headers).get("authorization") !== "Bearer fake.app.jwt") return json({ message: "Bad credentials" }, 401);
+      if (this.getStatus) return new Response(null, { status: this.getStatus });
+      const id = Number(m[1]);
+      const inst = this.installations.find((i) => i.id === id);
+      if (!inst || this.deleted.has(id)) return json({ message: "Not Found" }, 404);
+      return json({ id, account: inst.account, suspended_at: this.suspended.has(id) ? new Date().toISOString() : null });
     }
     if (m && !m[2] && method === "DELETE") {
       if (this.deleteStatus) return new Response(null, { status: this.deleteStatus });

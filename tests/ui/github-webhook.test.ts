@@ -154,23 +154,119 @@ describe("POST /api/webhooks/github", { timeout: 60_000 }, () => {
     expect(await events()).toEqual([]);
   });
 
-  it("installation deleted: the team is disconnected and its counts and ids deleted", async () => {
+  const connStatus = async () =>
+    (await admin.from("intake_connections").select("status, last_error_code").eq("team_id", team.teamId).single()).data;
+
+  it("installation deleted, confirmed by GitHub (404): the team is disconnected and its counts and ids deleted", async () => {
     await deliver("pull_request", merged());
     await flush();
     expect((await countsOf(team.teamId)).length).toBeGreaterThan(0);
+    fake.deleted.add(41);
     const res = await deliver("installation", { action: "deleted", installation: { id: 41 } });
     expect(res.status).toBe(200);
+    expect(fake.requests).toContain("GET /app/installations/41");
     expect(await countsOf(team.teamId)).toEqual([]);
     expect(await installationsOf(team.teamId)).toEqual([]);
-    const conn = await admin.from("intake_connections").select("status").eq("team_id", team.teamId).single();
-    expect(conn.data!.status).toBe("disconnected");
+    expect(await connStatus()).toEqual({ status: "disconnected", last_error_code: "github_uninstalled" });
     // Later events for it are ignored.
     expect(await (await deliver("pull_request", merged())).json()).toMatchObject({ ignored: true });
   });
 
-  it("installation suspended counts as removed", async () => {
+  it("a replayed deleted/suspend body under a new delivery id changes nothing while GitHub says the installation is active", async () => {
+    await deliver("pull_request", merged());
+    await flush();
+    const before = await countsOf(team.teamId);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const action of ["deleted", "suspend"]) {
+      const res = await deliver("installation", { action, installation: { id: 41 } }, { id: randomUUID() });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ignored: true });
+    }
+    expect(await connStatus()).toEqual({ status: "connected", last_error_code: null });
+    expect(await countsOf(team.teamId)).toEqual(before);
+    expect((await installationsOf(team.teamId))[0].removed_at).toBeNull();
+  });
+
+  it("a 500 releases the delivery id, so GitHub's redelivery (same id) is processed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = randomUUID();
+    fake.getStatus = 502;
+    expect((await deliver("installation", { action: "deleted", installation: { id: 41 } }, { id })).status).toBe(500);
+    expect(await events()).toEqual([]);
+    expect((await connStatus())!.status).toBe("connected");
+    fake.getStatus = null;
+    fake.deleted.add(41);
+    const again = await deliver("installation", { action: "deleted", installation: { id: 41 } }, { id });
+    expect(again.status).toBe(200);
+    expect(await again.json()).not.toMatchObject({ duplicate: true });
+    expect((await connStatus())!.status).toBe("disconnected");
+    expect(await events()).toEqual([{ event_id: id, source: "github" }]);
+  });
+
+  it("replay ids survive a disconnect: an old delivery id is still a duplicate after reconnecting", async () => {
+    const id = randomUUID();
+    fake.deleted.add(41);
+    expect((await deliver("installation", { action: "deleted", installation: { id: 41 } }, { id })).status).toBe(200);
+    expect((await connStatus())!.status).toBe("disconnected");
+    fake.deleted.delete(41);
+    expect(await connectGithubTo(team, fake, 41)).toBe("connected");
+    fake.deleted.add(41);
+    const replay = await deliver("installation", { action: "deleted", installation: { id: 41 } }, { id });
+    expect(await replay.json()).toMatchObject({ duplicate: true });
+    expect((await connStatus())!.status).toBe("connected");
+  });
+
+  it("suspend, confirmed by GitHub: paused with its own code, counts and consent kept; unsuspend resumes", async () => {
+    await deliver("pull_request", merged());
+    await flush();
+    const before = await countsOf(team.teamId);
+    fake.suspended.add(41);
+    expect((await deliver("installation", { action: "suspend", installation: { id: 41 } })).status).toBe(200);
+    expect(await connStatus()).toEqual({ status: "error", last_error_code: "github_suspended" });
+    expect((await installationsOf(team.teamId))[0].removed_at).not.toBeNull();
+    expect(await countsOf(team.teamId)).toEqual(before);
+    const conn = await admin.from("intake_connections").select("consent_version, revoked_at").eq("team_id", team.teamId).single();
+    expect(conn.data!.consent_version).not.toBeNull();
+    expect(conn.data!.revoked_at).toBeNull();
+    const log = await admin.from("intake_runs").select("error_code").eq("team_id", team.teamId).eq("source", "github");
+    expect((log.data ?? []).map((r) => r.error_code)).toContain("github_suspended");
+    // While paused, counted events do nothing.
+    pending.length = 0;
+    expect(await (await deliver("pull_request", merged())).json()).toMatchObject({ ignored: true });
+    expect(pending).toHaveLength(0);
+
+    // A forged unsuspend while GitHub still shows it suspended is ignored.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await (await deliver("installation", { action: "unsuspend", installation: { id: 41 } })).json()).toMatchObject({ ignored: true });
+    expect((await connStatus())!.status).toBe("error");
+
+    fake.suspended.delete(41);
+    expect((await deliver("installation", { action: "unsuspend", installation: { id: 41 } })).status).toBe(200);
+    expect(await connStatus()).toEqual({ status: "connected", last_error_code: null });
+    expect((await installationsOf(team.teamId))[0].removed_at).toBeNull();
+    expect(pending).toHaveLength(1);
+  });
+
+  it("unsuspend for an installation that is no longer ours is ignored", async () => {
+    fake.suspended.add(41);
     await deliver("installation", { action: "suspend", installation: { id: 41 } });
-    expect((await admin.from("intake_connections").select("status").eq("team_id", team.teamId).single()).data!.status).toBe("disconnected");
+    const { disconnectGithub } = await import("@/lib/intake/github/connect");
+    await disconnectGithub(team.ctx, { github: fake.deps() });
+    fake.suspended.delete(41);
+    fake.deleted.delete(41);
+    const res = await deliver("installation", { action: "unsuspend", installation: { id: 41 } });
+    expect(await res.json()).toMatchObject({ ignored: true });
+    expect(await installationsOf(team.teamId)).toEqual([]);
+    expect((await connStatus())!.status).toBe("disconnected");
+  });
+
+  it("a burst of counted events starts one recount; the rest are debounced", async () => {
+    for (let i = 0; i < 5; i++) expect((await deliver("pull_request", merged())).status).toBe(200);
+    expect(pending).toHaveLength(5);
+    await flush();
+    const runs = await admin.from("intake_runs").select("status").eq("team_id", team.teamId).eq("source", "github").eq("status", "ok");
+    expect(runs.data).toHaveLength(1);
+    expect((await countsOf(team.teamId)).length).toBeGreaterThan(0);
   });
 
   it("installation_repositories added/removed updates repo ids and recounts", async () => {

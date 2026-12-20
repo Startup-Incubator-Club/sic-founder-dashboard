@@ -12,21 +12,29 @@ export const GITHUB_WEB = "https://github.com";
 
 const SEG = "[A-Za-z0-9_.-]+";
 
-/** Path patterns on api.github.com. Anything not listed throws. */
-const API_ALLOW: readonly RegExp[] = [
-  /^\/app\/installations\/\d+\/access_tokens$/,
-  // DELETE only, with the App JWT: uninstalls the App when the founder disconnects (D7).
-  /^\/app\/installations\/\d+$/,
-  /^\/user\/installations$/,
-  /^\/installation\/repositories$/,
-  new RegExp(`^/repos/${SEG}/${SEG}/pulls$`),
-  new RegExp(`^/repos/${SEG}/${SEG}/issues$`),
-  new RegExp(`^/repos/${SEG}/${SEG}/deployments$`),
-  new RegExp(`^/repos/${SEG}/${SEG}/deployments/\\d+/statuses$`),
+export type GithubMethod = "GET" | "POST" | "DELETE";
+
+/**
+ * Path patterns on api.github.com, each with the methods it may be called with. Anything not
+ * listed throws, and so does a listed path called with a method it does not list.
+ */
+const API_ALLOW: readonly { re: RegExp; methods: readonly GithubMethod[] }[] = [
+  { re: /^\/app\/installations\/\d+\/access_tokens$/, methods: ["POST"] },
+  // App JWT only. GET confirms an installation event with GitHub before acting on it;
+  // DELETE uninstalls the App when the founder disconnects (D7). Nothing else.
+  { re: /^\/app\/installations\/\d+$/, methods: ["GET", "DELETE"] },
+  { re: /^\/user\/installations$/, methods: ["GET"] },
+  { re: /^\/installation\/repositories$/, methods: ["GET"] },
+  { re: new RegExp(`^/repos/${SEG}/${SEG}/pulls$`), methods: ["GET"] },
+  { re: new RegExp(`^/repos/${SEG}/${SEG}/issues$`), methods: ["GET"] },
+  { re: new RegExp(`^/repos/${SEG}/${SEG}/deployments$`), methods: ["GET"] },
+  { re: new RegExp(`^/repos/${SEG}/${SEG}/deployments/\\d+/statuses$`), methods: ["GET"] },
 ];
 
 /** Paths on github.com (OAuth code exchange only). */
-const WEB_ALLOW: readonly RegExp[] = [/^\/login\/oauth\/access_token$/];
+const WEB_ALLOW: readonly { re: RegExp; methods: readonly GithubMethod[] }[] = [
+  { re: /^\/login\/oauth\/access_token$/, methods: ["POST"] },
+];
 
 /** Belt and braces: words that mean code or file content, refused even if a pattern above were loosened. */
 const DENY_WORDS = [
@@ -52,8 +60,11 @@ export class GithubPathRefused extends Error {
   }
 }
 
-/** Throws GithubPathRefused unless `url` is an https URL on the allowlist. Returns the parsed URL. */
-export function assertAllowedGithubUrl(url: string): URL {
+/**
+ * Throws GithubPathRefused unless `url` is an https URL on the allowlist and `method` is one
+ * that path allows (GET when not given). Returns the parsed URL.
+ */
+export function assertAllowedGithubUrl(url: string, method: GithubMethod = "GET"): URL {
   let u: URL;
   try {
     u = new URL(url);
@@ -70,7 +81,9 @@ export function assertAllowedGithubUrl(url: string): URL {
   }
   const allow =
     u.origin === GITHUB_API ? API_ALLOW : u.origin === GITHUB_WEB ? WEB_ALLOW : null;
-  if (!allow || !allow.some((re) => re.test(path))) throw new GithubPathRefused(url);
+  if (!allow || !allow.some((a) => a.re.test(path) && a.methods.includes(method))) {
+    throw new GithubPathRefused(`${method} ${url}`);
+  }
   return u;
 }
 

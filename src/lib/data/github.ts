@@ -87,10 +87,15 @@ export async function githubWeeksForStaff(ctx: Ctx, teamId: string, now: Date = 
  * null. Only while the founder shares the counts, so founders, staff and the daily cron all
  * compute the same signal. Callers that read for staff must already have audited the team read
  * (cohort_summary does).
+ *
+ * Throws on a database error rather than answering null: null means "no GitHub activity", and
+ * the daily cron would then open a false "stalled" nudge. The cron counts a throwing team as
+ * failed; founder pages catch it and show the page without signals.
  */
 export async function githubLastActiveOn(db: SupabaseClient, teamId: string): Promise<string | null> {
   const shared = await db.rpc("github_counts_shared", { p_team: teamId });
-  if (shared.error || shared.data !== true) return null;
+  if (shared.error) throw new Error(`Could not read GitHub sharing: ${shared.error.message}`);
+  if (shared.data !== true) return null;
   const { data, error } = await db
     .from("github_weekly_counts")
     .select("last_active_on")
@@ -99,6 +104,6 @@ export async function githubLastActiveOn(db: SupabaseClient, teamId: string): Pr
     .order("last_active_on", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (error) return null;
+  if (error) throw new Error(`Could not read GitHub counts: ${error.message}`);
   return (data?.last_active_on as string | undefined) ?? null;
 }

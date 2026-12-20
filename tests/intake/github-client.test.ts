@@ -71,16 +71,39 @@ describe("path guard", () => {
     "https://api.github.com/repos/acme/app/issues?state=closed",
     "https://api.github.com/repos/acme/app/deployments",
     "https://api.github.com/repos/acme/app/deployments/9/statuses",
-    "https://api.github.com/app/installations/42/access_tokens",
     "https://api.github.com/app/installations/42",
     "https://api.github.com/user/installations?page=2",
-    "https://github.com/login/oauth/access_token",
   ];
   for (const url of allowed) {
     it(`allows ${url}`, () => {
       expect(() => assertAllowedGithubUrl(url)).not.toThrow();
     });
   }
+
+  it("is method-aware: each path allows only the methods it needs", () => {
+    const inst = "https://api.github.com/app/installations/42";
+    expect(() => assertAllowedGithubUrl(inst, "GET")).not.toThrow();
+    expect(() => assertAllowedGithubUrl(inst, "DELETE")).not.toThrow();
+    expect(() => assertAllowedGithubUrl(inst, "POST")).toThrow(GithubPathRefused);
+    const tokens = "https://api.github.com/app/installations/42/access_tokens";
+    expect(() => assertAllowedGithubUrl(tokens, "POST")).not.toThrow();
+    expect(() => assertAllowedGithubUrl(tokens)).toThrow(GithubPathRefused);
+    expect(() => assertAllowedGithubUrl(tokens, "DELETE")).toThrow(GithubPathRefused);
+    expect(() => assertAllowedGithubUrl("https://github.com/login/oauth/access_token", "POST")).not.toThrow();
+    expect(() => assertAllowedGithubUrl("https://github.com/login/oauth/access_token")).toThrow(GithubPathRefused);
+    for (const read of [
+      "https://api.github.com/installation/repositories",
+      "https://api.github.com/user/installations",
+      "https://api.github.com/repos/acme/app/pulls",
+      "https://api.github.com/repos/acme/app/issues",
+      "https://api.github.com/repos/acme/app/deployments",
+      "https://api.github.com/repos/acme/app/deployments/9/statuses",
+    ]) {
+      expect(() => assertAllowedGithubUrl(read)).not.toThrow();
+      expect(() => assertAllowedGithubUrl(read, "DELETE"), read).toThrow(GithubPathRefused);
+      expect(() => assertAllowedGithubUrl(read, "POST"), read).toThrow(GithubPathRefused);
+    }
+  });
 
   it("splitRepo refuses names that add path segments", () => {
     expect(splitRepo("acme/app")).toEqual({ owner: "acme", name: "app" });
