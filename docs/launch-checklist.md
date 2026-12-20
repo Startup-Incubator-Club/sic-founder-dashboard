@@ -30,6 +30,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
   - [ ] `INTAKE_ENCRYPTION_KEY` = 32 random bytes, base64 (`openssl rand -base64 32`), **Production only**, only when Granola is switched on. Losing it means every founder reconnects; changing it needs the rotation step in `src/lib/intake/secrets.ts`
   - [ ] `GITHUB_APP_MODE` = unset (off) until James answers design doc Q1 (permissions) and Q8 (who owns the App and its key); then `real` with the GitHub App settings below. Never `fake` on Vercel (it throws)
   - [ ] `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_STATE_SECRET` (32+ random characters), **Production only**, only when GitHub is switched on
+  - [ ] `INBOUND_EMAIL_MODE` = unset (off) until James answers design doc Q4 (domain and DNS) and Q12 (separate Resend account or paid plan), and approves the models (Q11). See "Email forwarding setup" below. Never `fake` on Vercel
   - [ ] Do not set `SEED_PASSWORD` in production
 - [ ] Deploy to production.
 - [ ] Vercel schedules: confirm `daily-advisors` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ teams, failed, shadows, signals, digest }`. `signals` and `digest` run before the LLM check, so they appear even when the response is a 500 for the advisor part.
@@ -47,6 +48,15 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 - [ ] Generate a private key, put it in `GITHUB_APP_PRIVATE_KEY` (Vercel Production only), and delete the downloaded file.
 - [ ] Copy the App ID, the slug from the App's public URL, the Client ID and a new client secret into the env vars above.
 - [ ] Test with a staff GitHub account on a throwaway repo: connect at `/connections`, merge a PR, see the number on home within a minute, then disconnect and confirm the App is gone from github.com/settings/installations.
+### Email forwarding setup (P5, only after Q4 and Q12 are answered)
+
+Resend counts every received email against the account's quota (free plan: 100 a day, 3,000 a month) when it arrives, before our code sees it, so the inbound caps (`INBOUND_EMAIL_CAP_PER_TEAM_DAY` 5, `INBOUND_EMAIL_CAP_GLOBAL_DAY` 30) limit what is read, not what is counted. A flood to a leaked address on the sending account could use up the day's sign-in links. Sign-in email itself is unchanged.
+
+- [ ] Inbound runs on a **separate Resend account** (recommended, Q12) or a paid plan. Never on the sign-in account's free plan
+- [ ] A dedicated subdomain (e.g. `in.<domain>`), not the sending domain: its MX record routes all of that subdomain's mail to Resend. Add the MX record Resend lists for receiving. Or use the account's `<id>.resend.app` address for the pilot
+- [ ] In that Resend account: add a webhook for `email.received` to `$SITE_URL/api/webhooks/resend`; copy its signing secret
+- [ ] Vercel Production: `INBOUND_EMAIL_DOMAIN` (the subdomain), `RESEND_INBOUND_WEBHOOK_SECRET` (the `whsec_` secret), `RESEND_INBOUND_API_KEY` (the inbound account's key; unset falls back to `RESEND_API_KEY`, which only makes sense on a paid plan), then `INBOUND_EMAIL_MODE=real`
+- [ ] Test: create an address on `/connections`, forward a receipt to it, see a spend draft in `/inbox`; set up a Gmail forward and see the confirmation code on `/connections`; rotate and check mail to the old address is dropped
 
 ## B. Before real founders (launch gates)
 
@@ -91,6 +101,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep |
 | `/connections` | Founder connections: connect or disconnect Granola and GitHub (versioned consent each), status, and the sync logs |
+| `/connections` | Founder connections: connect or disconnect Granola (versioned consent), status, and the Granola sync log; email forwarding (create, rotate or turn off the team's private address, shown once; Gmail forwarding-confirmation codes) |
 | `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |
 | `/staff/review/[submissionId]` | Committee review and votes |
@@ -100,7 +111,9 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids older than 7 days; with `GITHUB_APP_MODE` on, also recomputes each connected team's last 8 weeks of GitHub counts. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
 | `/api/github/callback` | GitHub App install callback: checks the signed state against the session, the founder's team, and GitHub's `/user/installations`, then links the installation and redirects to `/connections?github=<status>`. 404 when `GITHUB_APP_MODE` is off |
 | `/api/webhooks/github` | GitHub App events (`X-Hub-Signature-256` with `GITHUB_APP_WEBHOOK_SECRET`, deduped on `X-GitHub-Delivery`): uninstall, repository changes, merged PRs, closed issues, production deployments. 404 when `GITHUB_APP_MODE` is off; 401 on a bad signature; recounts run after the 200 |
+| `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids and Gmail forwarding confirmations older than 7 days. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
 | `/api/webhooks/granola/[connectionId]` | Granola note events (Standard Webhooks signature, per-connection secret). 404 when `GRANOLA_MODE` is off or the connection is unknown; 401 on a bad signature; work runs after the 200 |
+| `/api/webhooks/resend` | Resend `email.received` for team forwarding addresses (Svix signature, `RESEND_INBOUND_WEBHOOK_SECRET`). 404 when `INBOUND_EMAIL_MODE` is off; 401 on a bad signature; 200 for unknown addresses (dropped silently); work runs after the 200 |
 
 ## E. Bootstrap (once, Supabase SQL editor)
 

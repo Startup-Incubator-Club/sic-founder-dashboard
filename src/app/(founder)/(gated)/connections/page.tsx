@@ -6,6 +6,7 @@ import { GRANOLA_CONSENT_V1, GRANOLA_CONSENT_VERSION } from "@/lib/intake/granol
 import { sourceMode } from "@/lib/intake/mode";
 import { getCtx } from "@/lib/supabase/server";
 import { GithubSection } from "./GithubSection";
+import { EmailForwardingSection, loadEmailForwarding } from "./EmailForwarding";
 import { GranolaConnectForm, GranolaDisconnectForm } from "./GranolaForm";
 import { RUN_CODES, runLabel } from "./messages";
 
@@ -29,7 +30,7 @@ export default async function ConnectionsPage(props: {
   const ctx = await getCtx();
   if (!ctx) redirect("/login");
   if (ctx.role !== "founder") redirect("/staff");
-  const [status, runs] = await Promise.all([granolaStatus(ctx), listGranolaRuns(ctx, 20)]);
+  const [status, runs, email] = await Promise.all([granolaStatus(ctx), listGranolaRuns(ctx, 20), loadEmailForwarding(ctx)]);
   const on = granolaOn();
   // Called as a function (not <GithubSection />) so its reads happen here, before rendering.
   const github = await GithubSection({ ctx, notice: (await props.searchParams)?.github });
@@ -102,6 +103,7 @@ export default async function ConnectionsPage(props: {
       </section>
 
       {github}
+      <EmailForwardingSection data={email} />
 
       <section>
         <h2>Sync log</h2>

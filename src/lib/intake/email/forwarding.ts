@@ -1,0 +1,310 @@
+/**
+ * Email forwarding for founders (P5): create, rotate and turn off the team's private address,
+ * see its status, the Gmail forwarding confirmations and the email sync log. Server-only plain
+ * module; the "use server" wrappers live in src/app/(founder)/(gated)/connections/email-actions.ts.
+ *
+ * NEW adminClient() PATH (AGENTS.md rule 1; design doc "New adminClient() paths", pending James's
+ * sign-off): inbound_addresses and inbound_confirmations (migration 0017) and intake_connections
+ * (0015) have no policies and no client grants by design, so writes to them go through the service
+ * role here, and only after `founderTeam()` has checked the session (founder role, own team from
+ * team_members through ctx.db, consent on file). The team id always comes from the session, never
+ * from input. Reads of the founder's own status, confirmations and sync log, and the deletion of
+ * pending drafts on disconnect, go through ctx.db (RLS and security definer functions).
+ *
+ * The address's token is returned ONCE, to the founder who made it, and never stored, logged or
+ * put in an error message: the database keeps only sha256(token).
+ */
+import { z } from "zod";
+import { hasConsented } from "@/lib/consent";
+import type { Ctx } from "@/lib/data/ctx";
+import type { IntakeRunRow } from "@/lib/data/types";
+import { adminClient } from "@/lib/supabase/admin";
+import { sourceMode } from "../mode";
+import { formatAddress, hashToken, inboundDomainFromEnv, newInboundToken } from "./address";
+import { EMAIL_CONSENT_VERSION } from "./consent";
+
+export type EmailErrorCode =
+  | "off" // INBOUND_EMAIL_MODE is off
+  | "forbidden" // not a founder, no team, or consent screen not accepted
+  | "consent_required" // the email consent box was not ticked for the current version
+  | "not_configured" // INBOUND_EMAIL_DOMAIN missing or invalid, or fake mode on Vercel
+  | "already_connected"
+  | "not_connected"
+  | "invalid"
+  | "failed";
+
+export type EmailResult<T = object> = ({ ok: true } & T) | { ok: false; code: EmailErrorCode };
+
+export type EmailDeps = { env?: NodeJS.ProcessEnv; now?: Date };
+
+export type EmailStatus = {
+  status: "connected" | "error" | "disconnected";
+  consentVersion: string | null;
+  consentedAt: string | null;
+  /** When the active address was made; null when there is none. */
+  addressCreatedAt: string | null;
+  rotations: number;
+};
+
+export type EmailConfirmation = {
+  id: string;
+  code: string | null;
+  /** Only when the message passed DKIM or DMARC (the database never returns it otherwise). */
+  confirmUrl: string | null;
+  requester: string | null;
+  authenticated: boolean;
+  receivedAt: string;
+};
+
+const fail = (code: EmailErrorCode) => ({ ok: false as const, code });
+
+/** The signed-in founder's own team (consent on file when asked). Never from input. */
+async function founderTeam(ctx: Ctx, opts: { requireConsent: boolean }): Promise<string | null> {
+  if (ctx.role !== "founder") return null;
+  const { data, error } = await ctx.db
+    .from("team_members")
+    .select("team_id")
+    .eq("user_id", ctx.userId)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(`Could not read team: ${error.message}`);
+  const team = (data?.team_id as string | undefined) ?? null;
+  if (!team) return null;
+  // Server actions are public endpoints: the (gated) layout's consent check does not cover them.
+  if (opts.requireConsent && !(await hasConsented(ctx))) return null;
+  return team;
+}
+
+export function emailMode(env: NodeJS.ProcessEnv = process.env): "off" | "fake" | "real" | "bad" {
+  try {
+    return sourceMode("INBOUND_EMAIL_MODE", env);
+  } catch {
+    return "bad"; // fake on Vercel
+  }
+}
+
+function domainOf(env: NodeJS.ProcessEnv): string | null {
+  try {
+    return inboundDomainFromEnv(env);
+  } catch {
+    return null;
+  }
+}
+
+async function logRun(teamId: string, code: string): Promise<void> {
+  const now = new Date().toISOString();
+  const { error } = await adminClient()
+    .from("intake_runs")
+    .insert({ team_id: teamId, source: "email", status: "skipped", started_at: now, finished_at: now, error_code: code });
+  if (error) console.error("inbound email: could not write the sync log:", error.code);
+}
+
+/** A fresh token stored as its hash, as the team's only active address. Returns the token. */
+async function insertAddress(teamId: string, userId: string): Promise<string | null> {
+  const token = newInboundToken();
+  const { error } = await adminClient()
+    .from("inbound_addresses")
+    .insert({ team_id: teamId, token_hash: hashToken(token), created_by: userId });
+  if (error) {
+    console.error("inbound email: could not store the address:", error.code);
+    return null;
+  }
+  return token;
+}
+
+async function revokeActive(teamId: string, reason: "rotated" | "disconnected", now: Date): Promise<boolean> {
+  const { error } = await adminClient()
+    .from("inbound_addresses")
+    .update({ revoked_at: now.toISOString(), revoked_reason: reason })
+    .eq("team_id", teamId)
+    .is("revoked_at", null);
+  if (error) console.error("inbound email: could not revoke the address:", error.code);
+  return !error;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reads (ctx.db only)
+
+export async function emailForwardingStatus(ctx: Ctx): Promise<EmailStatus | null> {
+  const team = await founderTeam(ctx, { requireConsent: false });
+  if (!team) return null;
+  const [conns, addr] = await Promise.all([
+    ctx.db.rpc("intake_connection_status", { p_team: team }),
+    ctx.db.rpc("inbound_address_status", { p_team: team }),
+  ]);
+  if (conns.error) throw new Error(`Could not read connections: ${conns.error.message}`);
+  if (addr.error) throw new Error(`Could not read the address: ${addr.error.message}`);
+  const row = ((conns.data ?? []) as Record<string, string | null>[]).find((r) => r.source === "email");
+  if (!row) return null;
+  const a = ((addr.data ?? []) as { created_at: string; rotations: number }[])[0];
+  return {
+    status: row.status as EmailStatus["status"],
+    consentVersion: row.consent_version,
+    consentedAt: row.consented_at,
+    addressCreatedAt: a?.created_at ?? null,
+    rotations: a?.rotations ?? 0,
+  };
+}
+
+export async function listEmailConfirmations(ctx: Ctx): Promise<EmailConfirmation[]> {
+  const team = await founderTeam(ctx, { requireConsent: false });
+  if (!team) return [];
+  const { data, error } = await ctx.db.rpc("inbound_confirmation_list", { p_team: team });
+  if (error) throw new Error(`Could not read confirmations: ${error.message}`);
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    id: r.id as string,
+    code: (r.confirmation_code as string | null) ?? null,
+    confirmUrl: r.authenticated ? ((r.confirm_url as string | null) ?? null) : null,
+    requester: (r.requester as string | null) ?? null,
+    authenticated: r.authenticated === true,
+    receivedAt: r.received_at as string,
+  }));
+}
+
+/** The email lines of the team's sync log, newest first (RLS: founders of the team). */
+export async function listEmailRuns(ctx: Ctx, limit = 20): Promise<IntakeRunRow[]> {
+  const team = await founderTeam(ctx, { requireConsent: false });
+  if (!team) return [];
+  const { data, error } = await ctx.db
+    .from("intake_runs")
+    .select("*")
+    .eq("team_id", team)
+    .eq("source", "email")
+    .order("started_at", { ascending: false })
+    .limit(Math.max(1, Math.min(limit, 100)));
+  if (error) throw new Error(`Could not load the sync log: ${error.message}`);
+  return (data ?? []) as IntakeRunRow[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Create, rotate
+
+/** Turns forwarding on: records consent and makes the team's address. Returns the full address once. */
+export async function createInboundAddress(
+  ctx: Ctx,
+  input: { consentVersion: unknown },
+  deps: EmailDeps = {},
+): Promise<EmailResult<{ address: string }>> {
+  const env = deps.env ?? process.env;
+  const now = deps.now ?? new Date();
+  const mode = emailMode(env);
+  if (mode === "off") return fail("off");
+  if (mode === "bad") return fail("not_configured");
+  const team = await founderTeam(ctx, { requireConsent: true });
+  if (!team) return fail("forbidden");
+  if (input.consentVersion !== EMAIL_CONSENT_VERSION) return fail("consent_required");
+  const domain = domainOf(env);
+  if (!domain) return fail("not_configured");
+
+  const db = adminClient();
+  const existing = await db.from("intake_connections").select("id, status").eq("team_id", team).eq("source", "email").maybeSingle();
+  if (existing.error) return fail("failed");
+  if (existing.data && existing.data.status !== "disconnected") return fail("already_connected");
+
+  // Clear any address left active by an earlier half-finished attempt, then make the new one.
+  if (!(await revokeActive(team, "disconnected", now))) return fail("failed");
+  const token = await insertAddress(team, ctx.userId);
+  if (!token) return fail("failed");
+
+  const consent = {
+    status: "connected",
+    consent_version: EMAIL_CONSENT_VERSION,
+    consented_by: ctx.userId,
+    consented_at: now.toISOString(),
+    revoked_by: null,
+    revoked_at: null,
+    last_error_code: null,
+    settings: {},
+  };
+  const saved = existing.data
+    ? await db.from("intake_connections").update(consent).eq("id", existing.data.id)
+    : await db.from("intake_connections").insert({ team_id: team, source: "email", ...consent });
+  if (saved.error) {
+    await revokeActive(team, "disconnected", now);
+    return fail(saved.error.code === "23505" ? "already_connected" : "failed");
+  }
+  await logRun(team, "connected");
+  return { ok: true, address: formatAddress(token, domain) };
+}
+
+/** A new address; the old one stops matching at once. Returns the full new address once. */
+export async function rotateInboundAddress(ctx: Ctx, deps: EmailDeps = {}): Promise<EmailResult<{ address: string }>> {
+  const env = deps.env ?? process.env;
+  const now = deps.now ?? new Date();
+  const mode = emailMode(env);
+  if (mode === "off") return fail("off");
+  if (mode === "bad") return fail("not_configured");
+  const team = await founderTeam(ctx, { requireConsent: true });
+  if (!team) return fail("forbidden");
+  const domain = domainOf(env);
+  if (!domain) return fail("not_configured");
+
+  const conn = await adminClient().from("intake_connections").select("status").eq("team_id", team).eq("source", "email").maybeSingle();
+  if (conn.error) return fail("failed");
+  if (!conn.data || conn.data.status === "disconnected") return fail("not_connected");
+
+  // Revoke first: the unique index allows one active address, and the old one must die even if
+  // making the new one fails (the founder can rotate again).
+  if (!(await revokeActive(team, "rotated", now))) return fail("failed");
+  const token = await insertAddress(team, ctx.userId);
+  if (!token) return fail("failed");
+  await logRun(team, "address_rotated");
+  return { ok: true, address: formatAddress(token, domain) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Confirmations
+
+const Id = z.string().uuid();
+
+/** The founder has used (or doesn't need) a Gmail confirmation: delete it. */
+export async function dismissEmailConfirmation(ctx: Ctx, input: { id: unknown }): Promise<EmailResult> {
+  const team = await founderTeam(ctx, { requireConsent: false });
+  if (!team) return fail("forbidden");
+  const id = Id.safeParse(input.id);
+  if (!id.success) return fail("invalid");
+  const { error } = await adminClient().from("inbound_confirmations").delete().eq("id", id.data).eq("team_id", team);
+  return error ? fail("failed") : { ok: true };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Disconnect (D7): address revoked, pending email drafts deleted, confirmations deleted.
+
+export async function disconnectEmail(ctx: Ctx, deps: EmailDeps = {}): Promise<EmailResult<{ draftsDeleted: number }>> {
+  const now = deps.now ?? new Date();
+  // Withdrawing works whatever the mode or consent state: nobody is ever stuck connected.
+  const team = await founderTeam(ctx, { requireConsent: false });
+  if (!team) return fail("forbidden");
+
+  const db = adminClient();
+  const conn = await db.from("intake_connections").select("id, status").eq("team_id", team).eq("source", "email").maybeSingle();
+  if (conn.error) return fail("failed");
+  if (!conn.data || conn.data.status === "disconnected") return fail("not_connected");
+
+  // 1. The address stops working first, so nothing new arrives while the rest is cleared.
+  if (!(await revokeActive(team, "disconnected", now))) return fail("failed");
+
+  // 2. Pending email drafts, through the founder's own client (RLS delete policy). Confirmed
+  //    entries and the contentless stubs of resolved drafts stay (design doc Q7).
+  const delDrafts = await ctx.db
+    .from("intake_drafts")
+    .delete({ count: "exact" })
+    .eq("team_id", team)
+    .eq("source", "email")
+    .eq("status", "pending");
+  if (delDrafts.error) return fail("failed");
+
+  // 3. Gmail confirmations and per-item hashes: nothing kept that is no longer needed.
+  const delConf = await db.from("inbound_confirmations").delete().eq("team_id", team);
+  if (delConf.error) return fail("failed");
+  await db.from("intake_items").delete().eq("team_id", team).eq("source", "email");
+
+  // 4. Consent withdrawn.
+  const upd = await db
+    .from("intake_connections")
+    .update({ status: "disconnected", revoked_by: ctx.userId, revoked_at: now.toISOString(), last_error_code: null })
+    .eq("id", conn.data.id);
+  if (upd.error) return fail("failed");
+  await logRun(team, "disconnected");
+  return { ok: true, draftsDeleted: delDrafts.count ?? 0 };
+}

@@ -94,6 +94,8 @@ export async function resetDb(): Promise<void> {
     ["intake_items", "team_id"],
     ["intake_secrets", "id"],
     ["intake_connections", "id"],
+    ["inbound_confirmations", "id"],
+    ["inbound_addresses", "id"],
     ["conflicts", "team_id"],
     ["team_members", "team_id"],
     ["teams", "id"],
