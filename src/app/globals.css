@@ -84,3 +84,5 @@ button.secondary { background: #fff; color: #0b57d0; border: 1px solid #0b57d0; 
   .compare { grid-template-columns: 1fr; }
   .draft .actions button, .bulkbar .actions button { flex: 1 1 100%; }
 }
+/* A separate action inside a card (rotate, turn off): set apart from the buttons above it. */
+.card-action { margin-top: 20px; padding-top: 16px; border-top: 1px solid #e5e5e5; }

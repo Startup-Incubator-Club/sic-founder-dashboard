@@ -125,7 +125,7 @@ export function EmailForwardingCard({
       {live ? (
         <>
           {on && (
-            <form action={action} className="form">
+            <form action={action} className="form card-action">
               <input type="hidden" name="intent" value="rotate" />
               <p className="muted">
                 Rotating makes a new address and turns the old one off at once. Use it if the address leaked, or
@@ -141,7 +141,7 @@ export function EmailForwardingCard({
               </button>
             </form>
           )}
-          <form action={action} className="form">
+          <form action={action} className="form card-action">
             <input type="hidden" name="intent" value="disconnect" />
             <p className="muted">
               Turning off forwarding stops your address at once, deletes the email drafts you have not confirmed
