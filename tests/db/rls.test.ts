@@ -17,6 +17,8 @@ const ALL_TABLES = [
   "metric_points",
   "decisions",
   "spend_entries",
+  "intake_drafts",
+  "intake_runs",
 ];
 
 let teamA: string;
