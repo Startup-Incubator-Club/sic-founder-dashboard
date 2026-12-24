@@ -21,6 +21,8 @@ const TABLES = [
   "github_installations",
   "github_weekly_counts",
   "github_sync_state",
+  "inbound_addresses",
+  "inbound_confirmations",
 ];
 
 describe("core schema", () => {

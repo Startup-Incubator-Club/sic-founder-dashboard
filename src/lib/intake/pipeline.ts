@@ -23,6 +23,11 @@ export type RunExtractionInput = {
   now?: Date;
   /** Calls left today for this team after the per-team and global caps. 0 means no call is made. */
   budget: { sort: number; extract: number };
+  /**
+   * Only these kinds may become drafts (email: interview and spend). Sorted kinds outside it are
+   * not asked for; when none is left the item is "irrelevant" and no extract call is made.
+   */
+  allowedKinds?: readonly IntakeKind[];
 };
 
 export type RunExtractionResult = {
@@ -75,6 +80,11 @@ export async function runExtraction(input: RunExtractionInput): Promise<RunExtra
     } catch (e) {
       return { ...base, status: "error", error: describe(e), dropped: [{ reason: "sort_failed" }] };
     }
+    if (kinds.length === 0) return { ...base, status: "irrelevant" };
+  }
+  if (input.allowedKinds) {
+    const allowed = input.allowedKinds;
+    kinds = kinds.filter((k) => allowed.includes(k));
     if (kinds.length === 0) return { ...base, status: "irrelevant" };
   }
 

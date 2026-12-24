@@ -53,7 +53,11 @@ export const INTAKE_TIMEOUT_MS = 60_000;
  * counting toward today's caps with its reserved calls (intake_runs_today in migration 0014).
  */
 export const INTAKE_RUN_STALE_MS = 10 * 60_000;
-/** Inbound emails processed per team per Pacific day. */
+/**
+ * Inbound emails processed per team per Pacific day. Both inbound caps are ENFORCED by
+ * inbound_email_reserve() in migration 0017; their values live in inbound_email_caps() there, and
+ * tests/db/inbound.test.ts fails if the two ever differ.
+ */
 export const INBOUND_EMAIL_CAP_PER_TEAM_DAY = 5;
 /** Inbound emails processed per Pacific day, all teams (leaves room for sign-in mail on one Resend account). */
 export const INBOUND_EMAIL_CAP_GLOBAL_DAY = 30;

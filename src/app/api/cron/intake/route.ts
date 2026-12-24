@@ -44,6 +44,12 @@ export async function GET(req: Request): Promise<Response> {
     .delete()
     .lt("received_at", new Date(Date.now() - EVENT_RETENTION_MS).toISOString());
   if (prune.error) console.error("intake cron: could not prune webhook ids:", prune.error.code);
+  // P5: Gmail forwarding confirmations are kept 7 days at most (migration 0017).
+  const pruneConf = await adminClient()
+    .from("inbound_confirmations")
+    .delete()
+    .lt("received_at", new Date(Date.now() - EVENT_RETENTION_MS).toISOString());
+  if (pruneConf.error) console.error("intake cron: could not prune email confirmations:", pruneConf.error.code);
 
   const granola = await granolaSweep(deadline);
   const github = await githubSweep(deadline);

@@ -26,6 +26,8 @@ const ALL_TABLES = [
   "github_installations",
   "github_weekly_counts",
   "github_sync_state",
+  "inbound_addresses",
+  "inbound_confirmations",
 ];
 
 let teamA: string;
