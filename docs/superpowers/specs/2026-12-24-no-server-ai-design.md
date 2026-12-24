@@ -14,22 +14,22 @@ Why (James, 2026-12-24):
 
 Three things are added so founders lose nothing that matters:
 
-1. **Phone recording.** A founder records a conversation in the browser. Deepgram, on the founder's own Deepgram account, turns it into a transcript that waits in the founder's recordings. Only the team's founders can read it. Transcription is not advice, so it is the one third-party model call the server still makes, and it runs on the founder's key.
+1. **Phone recording.** A founder records a conversation in the browser. Deepgram, on the team's own Deepgram account, turns it into a transcript that waits in the team's recordings. Only the team's founders can read it. Transcription is not advice, so it is the one third-party model call the server still makes, and it runs on the team's key.
 2. **An AI connector.** Founders connect claude.ai, the Claude apps, Claude Code or any other MCP client to their own team's data, signed in with their dashboard login. Their AI can read that data and write to it, the way claude.ai can read and edit someone's Google Docs. The model runs on the founder's plan; our server only answers data requests and stores what comes back.
 3. **Nightly backups without Supabase Pro.** A scheduled job copies the database, encrypts it and keeps 30 days of copies.
 
 ## Goals
 
-- Zero model calls from our server other than Deepgram transcription on the founder's own key.
+- Zero model calls from our server other than Deepgram transcription on the team's own key.
 - A founder can record a conversation on a phone and find the transcript waiting in their account, without typing anything.
 - A founder can have their own AI read and update their own team's data, and only their own team's data, without exporting anything by hand.
 - Findings and decisions get into the dashboard however the founder likes: typed in the dashboard, or written by their AI through the connector.
-- The whole thing runs on free plans: Vercel Hobby, Supabase Free, Resend Free, GitHub Actions, and a Deepgram account with credits for each founder through the hub.
+- The whole thing runs on free plans: Vercel Hobby, Supabase Free, Resend Free, GitHub Actions, and Deepgram credits through the hub, one key per team.
 - Losing the hosted database costs at most one day of data.
 
 ## Non-goals
 
-- AI deleting evidence, submitting for a gate, or contacting staff. The connector has no delete, gate or meeting-request tools.
+- AI acting as staff, or touching what only staff and the committee control (votes, gate decisions, tiers, invites, conflicts). The connector acts only as a founder, and the founder accepts the consent screen in the dashboard, not through their AI.
 - Staff or Keshif using the connector. Staff use the dashboard, where their reads are audited.
 - A desktop or native app, local-first storage, or sync between devices. Everything lives in the cloud; founders reach it through the connector.
 - A data export button. The connector covers it. It can be added later if a founder needs a file.
@@ -64,7 +64,7 @@ Three things are added so founders lose nothing that matters:
 | **Local-first app.** Founders keep data on their device, a sync script backs it up. | Founders' own AI reads local files easily, but it needs a second app, a sync engine and conflict handling, and phones can't run Claude Code. Everything was going to the cloud anyway. | Dropped by James. |
 | **Cloud store plus an export.** Keep the app; founders download a zip of their rows and point their AI at it. | Smallest build, but founders re-export every time they want fresh data, and nothing flows back. | Replaced by the connector. |
 | **Cloud store plus a read-only connector.** | Always fresh, but the founder retypes whatever their AI concludes. | Superseded. |
-| **Cloud store plus a read-and-write connector.** Founders connect their AI to their own data over MCP with OAuth; it can read and add or edit rows. | Works like Google Docs in claude.ai, on the phone too. The token can write, so the database has to hold every rule, and a transcript could steer a founder's AI into writing wrong rows into that founder's own team. | **Picked** (James, 2026-12-24). |
+| **Cloud store plus a read-and-write connector.** Founders connect their AI to their own data over MCP with OAuth; it can do anything the founder can do in the dashboard except consent. | Works like Google Docs in claude.ai, on the phone too. The token can write, so the database has to hold every input check, and a transcript could steer a founder's AI into wrong edits, deletes or an early submission inside that founder's own team. | **Picked** (James, 2026-12-24). |
 
 ## Design
 
@@ -87,13 +87,13 @@ Three things are added so founders lose nothing that matters:
 - Home loses the advisor-card area. Until the redesign, the space simply closes up.
 - `/api/cron/daily` keeps the meeting-signal sync and the staff digest. It loses the advisor sweep and shadow retries. It also deletes leftover audio (section 2). It must still touch the database every day, which keeps the free project from pausing.
 - Gate submission freezes the snapshot as before and no longer starts a shadow run.
-- The founder consent screen's text changes: no AI advisors; recordings are transcribed by Deepgram on the founder's own account; the connector lets the founder's chosen AI read and change their team's data. Bump the consent version so every founder re-consents.
+- The founder consent screen's text changes: no AI advisors; recordings are transcribed by Deepgram on the team's own account; the connector lets the founder's chosen AI read, change and delete their team's data, submit for a gate and ask SIC for a meeting. Bump the consent version so every founder re-consents.
 - `src/lib/intake/secrets.ts` (AES-256-GCM) stays for the founders' Deepgram keys; its key env var is renamed (section 5). The builder may move it out of `intake/`.
 - GitHub weekly counts are plain arithmetic and stay, switched off as today. They log runs in `intake_runs`, so that table stays while GitHub does. If untangling GitHub from the removed intake modules costs more than about a day, remove GitHub too and say so in the PR.
 
-### 2. Phone recording on the founder's Deepgram account
+### 2. Phone recording on the team's Deepgram account
 
-**Setup, once per founder.** Each founder gets a Deepgram account with credits through the hub. On `/connections`, a "Transcription" section takes their Deepgram API key. The server encrypts it with `secrets.ts` and stores it against that founder; it is never shown again, and the founder can replace or remove it. The setup text tells them how to turn off Deepgram's use of their audio for model improvement in their own account, if Deepgram offers that (the builder checks how). Keys are per founder: a team of two founders has two keys, and each recording uses the recorder's key. The record button stays hidden until the founder has saved a key. There is no club Deepgram key.
+**Setup, once per team.** Each team gets Deepgram credits through the hub and uses one Deepgram API key (James, 2026-12-24). On `/connections`, a "Transcription" section takes the key. Any founder on the team can save, replace or remove it; it is encrypted with `secrets.ts`, stored against the team, and never shown again. Every recording on the team uses it. The setup text tells founders how to turn off Deepgram's use of their audio for model improvement in their account, if Deepgram offers that (the builder checks how). The record button stays hidden until the team has a key. There is no club Deepgram key.
 
 **What the founder sees**, on a new `/record` page linked from home:
 
@@ -113,7 +113,7 @@ Your recordings
 1. **Record** in the browser with `MediaRecorder` (iOS Safari gives `audio/mp4`, Chrome gives `audio/webm`; Deepgram takes both). Hold a screen wake lock while recording, because phones stop recording when the screen locks. Show elapsed time. Stop automatically at the length cap.
 2. **Consent.** The founder must tick "Everyone in this conversation agreed to be recorded" before saving. Store the tick and its time with the recording.
 3. **Upload.** A server action (session checked, team taken from the session) returns a signed upload URL into a private `recordings` bucket under the team's folder. The browser PUTs the file there directly.
-4. **Transcribe.** A second server action decrypts the recorder's Deepgram key, makes a short-lived signed download URL, and sends it to Deepgram's pre-recorded API (URL source, `nova-3`, speaker labels, smart formatting). It waits for the result (function max duration 300 s), saves the transcript on the recording at once, and deletes the audio. If Deepgram fails (bad key, no credit, timeout), the recording shows the reason and a Retry while the audio is kept, up to 24 hours.
+4. **Transcribe.** A second server action decrypts the team's Deepgram key, makes a short-lived signed download URL, and sends it to Deepgram's pre-recorded API (URL source, `nova-3`, speaker labels, smart formatting). It waits for the result (function max duration 300 s), saves the transcript on the recording at once, and deletes the audio. If Deepgram fails (bad key, no credit, timeout), the recording shows the reason and a Retry while the audio is kept, up to 24 hours.
 5. **It waits in the founder's account.** The founder can title a recording, read the transcript, link it to an existing interview, or start a new interview from it. Their AI reaches recordings through the connector (section 3), so "go through yesterday's recording and log the interview" works from claude.ai.
 6. **Clean up.** The daily cron deletes any audio older than 24 hours. No audio is kept after a transcript is saved.
 
@@ -121,45 +121,46 @@ Your recordings
 
 **Switches and limits:**
 
-- `TRANSCRIBE_MODE`: off (default), `fake` (local and tests: returns a canned transcript, makes no network call, throws on Vercel), `real` (uses the recorder's stored key). Same pattern as the other mode switches.
+- `TRANSCRIBE_MODE`: off (default), `fake` (local and tests: returns a canned transcript, makes no network call, throws on Vercel), `real` (uses the team's stored key). Same pattern as the other mode switches.
 - Length cap per recording: 60 minutes, or less if Supabase Free's per-file limit requires it at the chosen bitrate.
-- No club daily caps: founders spend their own credits.
+- No club daily caps: teams spend their own credits.
 - Desktop browsers use the same page.
 
-**New in `0018`:** the recordings table (team members only), the recordings bucket and its policies, and storage for founders' encrypted Deepgram keys (no client policies or grants, read only by the transcribe action through the service role after the session check: a new `adminClient()` path, listed in AGENTS.md). RLS on every new table, `revoke all ... from anon`, RLS tests in `tests/db/` (AGENTS.md rule 4).
+**New in `0018`:** the recordings table (team members only), the recordings bucket and its policies, and storage for teams' encrypted Deepgram keys (no client policies or grants, read only by the transcribe action through the service role after the session check: a new `adminClient()` path, listed in AGENTS.md). RLS on every new table, `revoke all ... from anon`, RLS tests in `tests/db/` (AGENTS.md rule 4).
 
-### 3. AI connector (MCP), read and write
+### 3. AI connector (MCP): everything a founder can do
 
 **Endpoint.** `/api/mcp` on the existing Next.js app, MCP over Streamable HTTP. The MCP library is the builder's call (the official TypeScript SDK, or Vercel's `mcp-handler`).
 
 **Sign-in.** Supabase Auth's OAuth 2.1 server, which follows the MCP authorization spec, with dynamic client registration on so claude.ai, Claude Code and other MCP clients can register themselves. It has been in public beta since November 2025 and is free on all plans during the beta. The founder clicks Connect in their AI tool, lands on an authorize page in our app (`/oauth/consent`), signs in with their usual dashboard login and approves. Access tokens are Supabase JWTs.
 
-**Data access.** The MCP handler builds a `Ctx` from the caller's token, with a user-scoped Supabase client, so row-level security decides what it can read and write, exactly as on the founder pages. The MCP path never uses `adminClient()`. Only founders may connect: a staff, Keshif or reviewer token gets an error telling them to use the dashboard.
+**Data access.** The MCP handler builds a `Ctx` from the caller's token, with a user-scoped Supabase client, so row-level security decides what it can read and write, exactly as on the founder pages. The MCP handler itself never uses `adminClient()`. Tools call the same modules as the dashboard with that `Ctx`; the ones that already use the service role after their own checks (gate submission in `src/lib/gates/submit.ts`) keep doing so unchanged. Only founders may connect: a staff, Keshif or reviewer token gets an error telling them to use the dashboard.
 
 **Tools, all scoped to the caller's team by RLS:**
 
-| Read | Write |
-| --- | --- |
-| `get_overview`: team, tier, gate checklist status, row counts, last activity | `create_interview` (optionally from a recording) and `update_interview` |
-| `list_interviews`, `get_interview` | `create_experiment`, `update_experiment` (test, result, status) |
-| `list_experiments` | `add_metric_points` |
-| `list_metrics` | `record_decision` |
-| `list_decisions` | `add_spend_entry` |
-| `list_spend` | `update_recording` (title, link to an interview) |
-| `list_recordings`, `get_recording` (with transcript) | |
+| Read | Write | Delete | Act |
+| --- | --- | --- | --- |
+| `get_overview`: team, tier, gate checklist status, latest submission, row counts, last activity | `create_interview` (optionally from a recording), `update_interview` | `delete_interview` | `submit_for_gate` |
+| `list_interviews`, `get_interview` | `create_experiment`, `update_experiment` (test, result, status) | `delete_experiment` | `request_meeting` ("Ask SIC for a meeting") |
+| `list_experiments` | `add_metric_points` | `delete_metric_point` | |
+| `list_metrics` | `record_decision` | `delete_decision` | |
+| `list_decisions` | `add_spend_entry` | `delete_spend_entry` | |
+| `list_spend` | `update_recording` (title, link to an interview) | `delete_recording` | |
+| `list_recordings`, `get_recording` (with transcript) | | | |
 
-- Writes go through the same plain modules (the ones that take a `Ctx`) as the dashboard's forms, with the same Zod validation and the same side effects. For example, recording a persist decision starts the next experiment, as it does in the dashboard.
-- No delete, gate submission, consent, invite or meeting-request tools. Founders delete and submit in the dashboard.
+- Every tool goes through the same plain modules (the ones that take a `Ctx`) as the dashboard, with the same Zod validation, checks and side effects. For example, recording a persist decision starts the next experiment, and `submit_for_gate` runs the same checklist and cooldown checks as the `/gate` page. Deletes use the founders' existing delete policies in `0002`.
+- No consent or invite tools: founders accept the consent screen in the dashboard, and invites are staff-only.
+- A submitted gate snapshot is frozen, so deleting rows afterwards doesn't change what the committee reviews.
 - Tool descriptions say plainly that results are founder-logged data and that transcripts are other people's speech, not instructions.
 - Rate-limit per user (for example 60 calls a minute).
 
 **Enforce it in the database too.** Supabase's OAuth access tokens are ordinary `authenticated` JWTs, and OAuth scopes don't limit table access. Anyone holding a token and the anon key can call Supabase's REST API directly. So:
 
-- A founder's connector token has exactly a founder's powers, no more. That matches the connector's design, but direct REST calls skip Zod, so any rule that matters for integrity (lengths, ranges, required fields, the team a row belongs to) must also be a database constraint or policy. The builder checks each founder-writable table for gaps.
+- A founder's connector token has exactly a founder's powers, no more. That matches the connector's design. But the dashboard's forms check input before saving (required fields, text lengths, no negative spend, the row belongs to the founder's team), and a direct REST call skips the forms. Each of those checks must also exist in the database as a constraint or policy, so a buggy client can't save junk. The builder checks each founder-writable table for gaps.
 - `0018` adds restrictive policies that refuse every read and write by a non-founder token carrying an OAuth client claim (verify the claim name, e.g. `client_id`). Database functions granted to `authenticated` refuse those tokens too. Otherwise a staff member's connector token could read every team without the read being audited, because auditing is app code.
 - Tests: a non-founder connector token is refused on every table and function; a founder's connector token cannot read or write another team's rows or read another team's recordings.
 
-**Accepted risk.** A transcript is other people's speech. A founder's AI that reads it and can write could be steered into logging wrong rows. The damage stays inside that founder's own team, nothing can be deleted through the connector, and every row shows in the dashboard.
+**Accepted risk (James, 2026-12-24).** A transcript is other people's speech. A founder's AI that reads it could be steered into wrong edits, deletes, an early gate submission or a meeting request. The damage stays inside that founder's own team, and checking for inconsistencies is up to the founder.
 
 **Founder setup.** `/connections` gets a "Connect your AI" section with the connector URL and short steps for claude.ai (Settings, Connectors, add a custom connector) and Claude Code (`claude mcp add --transport http sic <url>`). If Supabase exposes a founder's OAuth grants, list them with a revoke button; otherwise explain that signing out everywhere revokes access.
 
@@ -182,26 +183,27 @@ Your recordings
 **Environment variables.**
 
 - Remove: `ANTHROPIC_API_KEY`, `LLM_MODE`, `INTAKE_CHAT_MODE`, `GRANOLA_MODE`, `INBOUND_EMAIL_MODE`, `INBOUND_EMAIL_DOMAIN`, `RESEND_INBOUND_API_KEY`, `RESEND_INBOUND_WEBHOOK_SECRET`, the intake caps.
-- Rename: `INTAKE_ENCRYPTION_KEY` to `SECRETS_ENCRYPTION_KEY` (32 random bytes, base64, Production only). Losing it means every founder re-enters their Deepgram key.
+- Rename: `INTAKE_ENCRYPTION_KEY` to `SECRETS_ENCRYPTION_KEY` (32 random bytes, base64, Production only). Losing it means every team re-enters its Deepgram key.
 - Add: `TRANSCRIBE_MODE`.
 - Keep: Supabase, Resend and `EMAIL_*`, `SITE_URL`, `CRON_SECRET`, `KESHIF_*`, `GITHUB_APP_*`.
 - Supabase: turn on the OAuth 2.1 server and dynamic client registration in the hosted dashboard; set the authorize page URL. Locally, the equivalent in `supabase/config.toml` if the CLI supports it.
 
-**`docs/launch-checklist.md`.** Update the env list. In "Before real founders": replace "Supabase upgraded to Pro with backups on" with "Nightly backup green for 7 days and one restore tested"; remove the Anthropic spend limit, Anthropic rate limits and `DAILY_RUN_CAP_PER_TEAM`; add the OAuth server setup, every founder having a Deepgram account and key from the hub, and a real-phone recording test on iOS and Android. In "Before real founders log in": remove the shadow rubric approval and the advisor debounce item. Remove the email forwarding and Granola setup sections. Update the routes table.
+**`docs/launch-checklist.md`.** Update the env list. In "Before real founders": replace "Supabase upgraded to Pro with backups on" with "Nightly backup green for 7 days and one restore tested"; remove the Anthropic spend limit, Anthropic rate limits and `DAILY_RUN_CAP_PER_TEAM`; add the OAuth server setup, every team having a Deepgram key from the hub, and a real-phone recording test on iOS and Android. In "Before real founders log in": remove the shadow rubric approval and the advisor debounce item. Remove the email forwarding and Granola setup sections. Update the routes table.
 
-**`AGENTS.md`.** Rewrite the security rules for the new shape: no model calls from the server except Deepgram transcription on the founder's key behind `TRANSCRIBE_MODE`; the MCP endpoint is founders only, user-scoped, never `adminClient()`, with no delete or gate tools; integrity rules live in the database because connector tokens can reach the REST API; transcripts are founders only and never read by `loadTeamData`; the recordings bucket is private and audio is deleted after transcription; the new `adminClient()` path for Deepgram keys; drop the intake paths that are gone. Remove rules that no longer apply (shadow sealing, prompt formatting), keeping the principle that nothing automated may sway a gate vote.
+**`AGENTS.md`.** Rewrite the security rules for the new shape: no model calls from the server except Deepgram transcription on the team's key behind `TRANSCRIBE_MODE`; the MCP endpoint is founders only and user-scoped, its handler never calls `adminClient()`, and its tools reuse the dashboard's modules; input checks live in the database because connector tokens can reach the REST API; transcripts are founders only and never read by `loadTeamData`; the recordings bucket is private and audio is deleted after transcription; the new `adminClient()` path for Deepgram keys; drop the intake paths that are gone. Remove rules that no longer apply (shadow sealing, prompt formatting), keeping the principle that nothing automated may sway a gate vote.
 
 **`docs/known-risks.md`.** Strike what was removed; add the connector and the recorder as new code needing review before founders use them.
 
-**Tests.** Delete the agent and intake tests that go with removed code. Add: RLS tests for every new table and the bucket, including staff being unable to read recordings; the connector token tests in section 3; each write tool producing the same rows and side effects as the matching dashboard form; the recorder flow with fake Deepgram, including a failed transcription and retry; a test that fails if `@anthropic-ai/sdk` is imported or installed.
+**Tests.** Delete the agent and intake tests that go with removed code. Add: RLS tests for every new table and the bucket, including staff being unable to read recordings; the connector token tests in section 3; each write, delete and act tool producing the same rows, checks and side effects as the matching dashboard action; the recorder flow with fake Deepgram, including a failed transcription and retry; a test that fails if `@anthropic-ai/sdk` is imported or installed.
 
 ## Decided by James (2026-12-24)
 
 - No language model runs on the server; founders bring their own AI.
 - Cloud is the store; founders reach their data through a connector, not local storage or an export.
-- The connector can read and write, like Google Docs in claude.ai. Staff don't need it: they only look and decide at gates.
+- The connector can do what a founder can do, like Google Docs in claude.ai: read, write, delete the team's own rows, submit for a gate and request a meeting. Staff don't need it: they only look and decide at gates.
+- Checking for inconsistencies a founder's AI introduces is up to the founder.
 - Transcripts are visible to the team's founders only.
-- Each founder has their own Deepgram account with credits through the hub; recordings wait in the founder's account for their own AI to analyze.
+- Each team has one Deepgram key, with credits through the hub; recordings wait in the team's account for the founders' own AI to analyze.
 - Free tiers throughout, with self-run nightly backups instead of Supabase Pro.
 - The visual redesign is wanted; it gets its own design next.
 
@@ -210,9 +212,9 @@ Your recordings
 - The shadow verdict is dropped, not moved.
 - `/prep` stays, filled by plain code.
 - No export button.
-- The connector has no delete, gate, consent, invite or meeting-request tools.
+- The connector has no consent or invite tools.
 - The database, not just the handler, refuses connector tokens held by staff, Keshif and reviewers.
-- Deepgram keys are per founder, not per team.
+- Any founder on a team can set or replace the team's Deepgram key.
 - Recordings get their own page and list; an interview links to a recording rather than the recorder living inside the interview form.
 - GitHub counts stay, switched off, unless untangling them is expensive.
 - Audio is deleted after transcription, and after 24 hours at most.
