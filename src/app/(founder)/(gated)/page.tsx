@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { AdvisorCards, type AdvisorCardView } from "@/components/home/AdvisorCards";
 import { HomeView } from "@/components/home/HomeView";
 import { benchmarksFor } from "@/lib/benchmarks/load";
+import { GithubWeekly } from "@/components/github/GithubWeekly";
+import { githubLastActiveOn, githubWeeksForFounder } from "@/lib/data/github";
 import { getTeamData } from "@/lib/data/teamData";
 import { citeLabel, newestBatch } from "@/lib/home/advisorCards";
 import { deriveSnapshot } from "@/lib/home/snapshot";
@@ -47,9 +49,13 @@ export default async function HomePage() {
   // Built from the live merge, as on /gate, so the notice says which signals are on SIC's
   // list already and which join it at 6 AM.
   const now = new Date();
-  const signals = await Promise.all([activeNudges(ctx.db, [teamId]), openSubmissionTeams(ctx.db, [teamId])])
-    .then(([nudges, open]) =>
-      mergeLive(computeSignals(data, now, open.has(teamId), GATE_DAYS, meetingRequestedAt(nudges)), nudges, now),
+  const signals = await Promise.all([
+    activeNudges(ctx.db, [teamId]),
+    openSubmissionTeams(ctx.db, [teamId]),
+    githubLastActiveOn(ctx.db, teamId),
+  ])
+    .then(([nudges, open, githubLast]) =>
+      mergeLive(computeSignals({ ...data, githubLastActiveOn: githubLast }, now, open.has(teamId), GATE_DAYS, meetingRequestedAt(nudges)), nudges, now),
     )
     .catch((e) => {
       console.error("signals failed:", e instanceof Error ? e.message : e);
@@ -68,7 +74,13 @@ export default async function HomePage() {
   );
   // The chat box is hidden unless INTAKE_CHAT_MODE is on.
   const chat = chatModeOrOff() !== "off" ? <ChatBox /> : null;
-  if (signals.length === 0 && !chat) return home;
+  // GitHub weekly numbers, only while GitHub is connected. Optional: a failure must not take home down.
+  const githubWeeks = await githubWeeksForFounder(ctx, teamId, now).catch((e) => {
+    console.error("github counts failed:", e instanceof Error ? e.message : e);
+    return null;
+  });
+  const github = githubWeeks ? <GithubWeekly weeks={githubWeeks} audience="founder" /> : null;
+  if (signals.length === 0 && !chat && !github) return home;
   // HomeView is shared with the staff founder page, so the notice and the chat box sit outside it.
   return (
     <>
@@ -78,6 +90,7 @@ export default async function HomePage() {
         </p>
       )}
       {chat}
+      {github}
       {home}
     </>
   );

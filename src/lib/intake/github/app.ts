@@ -74,7 +74,7 @@ export async function mintInstallationToken(
   installationId: number | string,
 ): Promise<{ token: string; expiresAt: Date }> {
   const id = checkId(installationId, "installation id");
-  const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}/access_tokens`).toString();
+  const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}/access_tokens`, "POST").toString();
   const res = await githubFetch(fetch, url, {
     method: "POST",
     headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
@@ -105,7 +105,7 @@ export async function exchangeOAuthCode(
   code: string,
 ): Promise<string> {
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(code)) throw new Error("invalid OAuth code");
-  const url = assertAllowedGithubUrl(`${GITHUB_WEB}/login/oauth/access_token`).toString();
+  const url = assertAllowedGithubUrl(`${GITHUB_WEB}/login/oauth/access_token`, "POST").toString();
   const res = await githubFetch(fetch, url, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": GITHUB_JSON_HEADERS["User-Agent"] },
@@ -242,4 +242,30 @@ export function verifyState(
   if (now.getTime() > data.e) return null;
   if (data.p !== expectedProfileId.toLowerCase()) return null;
   return { profileId: data.p, teamId: data.t, expiresAt: new Date(data.e), nonce: data.n };
+}
+
+// ---------------------------------------------------------------------------
+// Uninstall on disconnect
+// ---------------------------------------------------------------------------
+
+/**
+ * Uninstall the App from the founder's account (`DELETE /app/installations/{id}`, App JWT),
+ * so disconnecting in the hub also revokes at GitHub (D7). A 404 means it is already gone
+ * and counts as done. Any other failure throws; the caller tells the founder to uninstall it
+ * at github.com/settings/installations.
+ */
+export async function deleteInstallation(
+  fetch: FetchLike,
+  jwt: string,
+  installationId: number | string,
+): Promise<void> {
+  const id = checkId(installationId, "installation id");
+  const url = assertAllowedGithubUrl(`${GITHUB_API}/app/installations/${id}`, "DELETE").toString();
+  const res = await githubFetch(fetch, url, {
+    method: "DELETE",
+    headers: { ...GITHUB_JSON_HEADERS, Authorization: `Bearer ${jwt}` },
+    redirect: "error",
+  });
+  if (res.status === 404 || res.status === 204 || res.ok) return;
+  throw githubErrorFrom(res);
 }

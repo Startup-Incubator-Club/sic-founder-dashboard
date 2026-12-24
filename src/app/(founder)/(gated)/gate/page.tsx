@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { TierProgress } from "@/components/charts/TierProgress";
 import { FounderSignals } from "@/components/signals/FounderSignals";
 import { EvidenceOrigin } from "@/components/staff/EvidenceOrigin";
+import { githubLastActiveOn } from "@/lib/data/github";
 import { getTeamData } from "@/lib/data/teamData";
 import type { NudgeRow } from "@/lib/data/types";
 import { checklist } from "@/lib/gates/checklist";
@@ -101,11 +102,12 @@ export default async function GatePage() {
       return [[], new Set()];
     },
   );
-  const [data, latest, [nudges, openTeams], profile] = await Promise.all([
+  const [data, latest, [nudges, openTeams], profile, githubLast] = await Promise.all([
     getTeamData(ctx, teamId),
     latestSubmission(ctx, teamId),
     signalReads,
     ctx.db.from("profiles").select("name, email").eq("id", ctx.userId).maybeSingle(),
+    githubLastActiveOn(ctx.db, teamId).catch(() => null),
   ]);
   if (profile.error) console.error("gate: could not read profile:", profile.error.message);
   const now = new Date();
@@ -113,7 +115,7 @@ export default async function GatePage() {
   // failed openSubmissionTeams read cannot show the booking link during a review.
   const open = openTeams.has(teamId);
   // The same arithmetic staff see on /staff, on the same live data.
-  const live = mergeLive(computeSignals(data, now, open, GATE_DAYS, meetingRequestedAt(nudges)), nudges, now);
+  const live = mergeLive(computeSignals({ ...data, githubLastActiveOn: githubLast }, now, open, GATE_DAYS, meetingRequestedAt(nudges)), nudges, now);
 
   if (data.team.tier >= 5) {
     return (

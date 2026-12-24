@@ -1,4 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
+import { githubMode } from "@/lib/intake/github/fromEnv";
+import { sweepAllGithub } from "@/lib/intake/github/sync";
 import { sweepAllGranola } from "@/lib/intake/granola/sync";
 import { sourceMode } from "@/lib/intake/mode";
 import { adminClient } from "@/lib/supabase/admin";
@@ -11,8 +13,10 @@ import { adminClient } from "@/lib/supabase/admin";
  * NEW adminClient() PATH (AGENTS.md rule 1; design doc "New adminClient() paths", pending James's
  * sign-off): no user session, covers every team. Re-lists each connected team's Granola folder
  * (missed webhook events are never replayed by Granola), and prunes old webhook delivery ids.
- * Each team is swept on its own: one team's failure does not stop the others. GitHub and email
- * join this route in P4 and P5.
+ * Each team is swept on its own: one team's failure does not stop the others. GitHub (P4)
+ * recomputes each connected team's last 8 weeks of counts (GitHub does not retry webhooks).
+ * Sources are isolated: one source failing or misconfigured does not stop the other. Email joins
+ * in P5.
  */
 
 export const maxDuration = 300;
@@ -41,29 +45,59 @@ export async function GET(req: Request): Promise<Response> {
     .lt("received_at", new Date(Date.now() - EVENT_RETENTION_MS).toISOString());
   if (prune.error) console.error("intake cron: could not prune webhook ids:", prune.error.code);
 
+  const granola = await granolaSweep(deadline);
+  const github = await githubSweep(deadline);
+  const body: Record<string, unknown> = { granola: granola.body };
+  // GitHub appears only when switched on, so the answer with every source off stays { granola: "off" }.
+  if (github) body.github = github.body;
+  const failed = granola.status !== 200 || (github !== null && github.status !== 200);
+  return Response.json(body, { status: failed ? 500 : 200 });
+}
+
+type Part = { status: number; body: unknown };
+
+async function granolaSweep(deadline: number): Promise<Part> {
   let mode;
   try {
     mode = sourceMode("GRANOLA_MODE");
   } catch {
     console.error("intake cron: GRANOLA_MODE=fake is not allowed on deployed sites");
-    return Response.json({ error: "Granola is misconfigured" }, { status: 500 });
+    return { status: 500, body: { error: "Granola is misconfigured" } };
   }
-  if (mode === "off") return Response.json({ granola: "off" });
+  if (mode === "off") return { status: 200, body: "off" };
 
   try {
     const r = await sweepAllGranola({ deadline });
     // Counts only: never note ids, titles or content.
-    return Response.json({
-      granola: {
+    return {
+      status: 200,
+      body: {
         teams: r.teams,
         failed: r.failed,
         swept: r.results.length,
         drafts: r.results.reduce((n, x) => n + x.drafts, 0),
         stopped: r.results.filter((x) => x.stoppedBy && x.stoppedBy !== "not_connected").length,
       },
-    });
+    };
   } catch (e) {
     console.error("intake cron: sweep failed:", e instanceof Error ? e.message : "unknown");
-    return Response.json({ error: "Sweep failed" }, { status: 500 });
+    return { status: 500, body: { error: "Sweep failed" } };
+  }
+}
+
+async function githubSweep(deadline: number): Promise<Part | null> {
+  const mode = githubMode();
+  if (mode === "off") return null;
+  if (mode === "bad") {
+    console.error("intake cron: GITHUB_APP_MODE=fake is not allowed on deployed sites");
+    return { status: 500, body: { error: "GitHub is misconfigured" } };
+  }
+  try {
+    const r = await sweepAllGithub({ deadline });
+    // Counts only: never repo names or ids.
+    return { status: 200, body: { teams: r.teams, failed: r.failed, swept: r.results.length } };
+  } catch (e) {
+    console.error("intake cron: GitHub sweep failed:", e instanceof Error ? e.name : "unknown");
+    return { status: 500, body: { error: "GitHub sweep failed" } };
   }
 }

@@ -18,6 +18,9 @@ const TABLES = [
   "intake_secrets",
   "intake_webhook_events",
   "intake_items",
+  "github_installations",
+  "github_weekly_counts",
+  "github_sync_state",
 ];
 
 describe("core schema", () => {

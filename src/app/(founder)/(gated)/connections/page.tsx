@@ -5,6 +5,7 @@ import { granolaStatus, listGranolaRuns } from "@/lib/intake/connections";
 import { GRANOLA_CONSENT_V1, GRANOLA_CONSENT_VERSION } from "@/lib/intake/granola/consent";
 import { sourceMode } from "@/lib/intake/mode";
 import { getCtx } from "@/lib/supabase/server";
+import { GithubSection } from "./GithubSection";
 import { GranolaConnectForm, GranolaDisconnectForm } from "./GranolaForm";
 import { RUN_CODES, runLabel } from "./messages";
 
@@ -22,12 +23,16 @@ function granolaOn(): boolean {
 }
 
 /** Founder's sources: connect, status, disconnect and the sync log (D10). Founders only, own team. */
-export default async function ConnectionsPage() {
+export default async function ConnectionsPage(props: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const ctx = await getCtx();
   if (!ctx) redirect("/login");
   if (ctx.role !== "founder") redirect("/staff");
   const [status, runs] = await Promise.all([granolaStatus(ctx), listGranolaRuns(ctx, 20)]);
   const on = granolaOn();
+  // Called as a function (not <GithubSection />) so its reads happen here, before rendering.
+  const github = await GithubSection({ ctx, notice: (await props.searchParams)?.github });
   const live = status && status.status !== "disconnected";
   // The last disconnect could not delete our webhook at Granola, and nothing here can retry it
   // (the key is gone): say so until the founder reconnects.
@@ -95,6 +100,8 @@ export default async function ConnectionsPage() {
           by hand on your <Link href="/inbox">inbox</Link>.
         </p>
       </section>
+
+      {github}
 
       <section>
         <h2>Sync log</h2>

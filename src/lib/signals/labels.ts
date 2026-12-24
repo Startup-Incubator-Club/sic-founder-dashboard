@@ -25,7 +25,7 @@ export const STAFF_REASON: { [T in NudgeTrigger]: (f: Facts<T>) => string } = {
   checklist_complete: (f) =>
     `Tier ${f.tier} checklist: ${f.met} of ${f.total} items met` +
     (f.days_to_gate !== null && f.days_to_gate >= 0 ? `, ${gateIn(f.days_to_gate)}` : ""),
-  stalled: (f) => `${days(f.days_since_last_entry)} since last entry`,
+  stalled: (f) => `${days(f.days_since_last_entry)} since last entry${f.github ? " or GitHub activity" : ""}`,
   gate_soon: (f) => `${gateIn(f.days_to_gate)}, ${f.missing} of ${f.total} items missing`,
   meeting_requested: (f) => (f.days_since_asked === 0 ? "asked today" : `asked ${days(f.days_since_asked)} ago`),
 };
@@ -34,7 +34,8 @@ export const STAFF_REASON: { [T in NudgeTrigger]: (f: Facts<T>) => string } = {
 export const FOUNDER_TEXT: { [T in NudgeTrigger]: (f: Facts<T>) => string } = {
   checklist_complete: (f) =>
     `Tier ${f.tier} checklist complete (${f.met} of ${f.total}). SIC is told you are eligible for review.`,
-  stalled: (f) => `${days(f.days_since_last_entry)} since your last entry. SIC is told after ${STALLED_AFTER_DAYS}.`,
+  stalled: (f) =>
+    `${days(f.days_since_last_entry)} since your last entry${f.github ? " or GitHub activity" : ""}. SIC is told after ${STALLED_AFTER_DAYS}.`,
   gate_soon: (f) => {
     const g = f.days_to_gate === 0 ? "Gate day is today" : `Gate day in ${days(f.days_to_gate)}`;
     return `${g}, ${f.missing} of ${f.total} items missing.`;

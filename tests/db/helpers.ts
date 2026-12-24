@@ -85,6 +85,10 @@ export async function resetDb(): Promise<void> {
     ["interviews", "id"],
     // Evidence rows reference drafts (draft_id), so drafts go after the evidence tables.
     ["intake_drafts", "id"],
+    ["github_weekly_counts", "team_id"],
+    ["github_installations", "id"],
+    ["github_sync_state", "team_id"],
+    ["github_install_states", "nonce", "~never~"],
     ["intake_runs", "id"],
     ["intake_webhook_events", "event_id", "~never~"],
     ["intake_items", "team_id"],

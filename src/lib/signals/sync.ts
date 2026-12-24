@@ -1,5 +1,6 @@
 // Cron only (/api/cron/daily). Uses adminClient(), an allowed path under AGENTS.md rule 1.
 // The one write of computed nudges: sync_team_nudges(), granted to service_role only.
+import { githubLastActiveOn } from "@/lib/data/github";
 import { loadTeamData } from "@/lib/data/teamData";
 import { adminClient } from "@/lib/supabase/admin";
 import { computeSignals } from "./compute";
@@ -20,7 +21,7 @@ export async function syncAllTeams(now: Date = new Date()): Promise<SyncResult> 
   const total: SyncResult = { opened: 0, resolved: 0, reopened: 0, failed: 0 };
   for (const id of ids) {
     try {
-      const data = await loadTeamData(db, id);
+      const data = { ...(await loadTeamData(db, id)), githubLastActiveOn: await githubLastActiveOn(db, id) };
       // meeting_requested is opened by founders and closed by staff, never here.
       const signals = computeSignals(data, now, open.has(id))
         .filter((s) => s.trigger !== "meeting_requested")
