@@ -11,6 +11,11 @@ export default function ConsentPage() {
         <li>
           Staff reads of your data are logged and <Link href="/access">you can see them</Link>.
         </li>
+        {/* Pending James (consent wording). */}
+        <li>
+          If nothing new is logged for 14 days, a gate is near with items missing, or your checklist is
+          complete, SIC staff are told so they can offer a meeting. You see the same list on your Gate page.
+        </li>
       </ul>
       <p>Don&apos;t enter tax or immigration information.</p>
       <form action={acceptConsentAction}>

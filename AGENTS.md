@@ -37,12 +37,13 @@ npm run lint && npm run typecheck && npm test && npm run build
 
 - `src/app/(founder)/`: founder pages. `(gated)/` sits behind the consent screen; `/access`, where founders see which staff read their data, does not.
 - `src/app/staff/`: staff, committee and invite pages. `layout.tsx` and `guard.ts` keep founders out.
-- `src/app/api/cron/daily/`: the daily advisor sweep, plus retries of missing shadow verdicts. `vercel.json` schedules it.
+- `src/app/api/cron/daily/`: the daily meeting-signal sync and staff digest (these run first, without AI), the daily advisor sweep, plus retries of missing shadow verdicts. `vercel.json` schedules it.
 - `src/lib/data/`: `Ctx`, row types, `loadTeamData` / `getTeamData` / `auditRead`.
 - `src/lib/supabase/`: `serverClient()` / `getCtx()` (user-scoped) and `adminClient()` (service role).
 - `src/lib/agents/`: LLM client, advisors, prompt formatting, shadow verdict, rubric, limits, model names.
 - `src/lib/gates/`: tiers, checklist, submission, votes and tallying.
-- `supabase/migrations/`: schema, RLS policies and triggers, `0001` to `0012`.
+- `src/lib/signals/`: meeting signals ("Needs a meeting" on `/staff`, the daily staff digest, the founder's view on `/gate`, the Keshif booking link). Signals are arithmetic over counts and dates in `compute.ts`, never model output: nothing in `src/lib/signals/` imports `@/lib/agents`. Wording lives only in `labels.ts`; computed states say "checklist complete" and "eligible for review", never "ready", "passed" or "cleared". Nudges are written only by the daily cron (`sync_team_nudges`, service role) and by the `request_meeting` / `act_on_nudge` database functions. Nothing here changes `teams.tier`.
+- `supabase/migrations/`: schema, RLS policies and triggers, `0001` to `0013`.
 - `tests/`: `db/` (RLS and schema, against the real local DB), `agents/` (with `fakeLlm.ts`), `ui/`, and others.
 
 ## Security rules. Don't break these
@@ -51,7 +52,7 @@ npm run lint && npm run typecheck && npm test && npm run build
 2. **No Supabase client in the browser, and no `NEXT_PUBLIC_` env vars.** All Supabase access is server-side.
 3. **Every `"use server"` export is a public endpoint anyone can call.** Build the `Ctx` from the session with `getCtx()`. Never trust a user id, role or team id sent by the client to decide access. Validate input with Zod. Code that takes a `Ctx` lives in plain modules, and the `"use server"` files are thin wrappers around it.
 4. **New tables:** in the same migration, enable RLS, `revoke all ... from anon`, grant only what the policies need, and add RLS tests in `tests/db/`. Supabase's default grants would otherwise let anyone read a new table.
-5. **Migrations:** add a new numbered file (`0013_...sql`). Don't edit existing ones: other people have them applied.
+5. **Migrations:** add a new numbered file (`0014_...sql`). Don't edit existing ones: other people have them applied.
 6. **Founders can't promote themselves.** They never write their own `tier`, role, team membership, gate submissions or decisions. `teams` accepts client updates only to `llc_formed` and `showcase_notes`. A team's tier changes only when a gate decision is recorded.
 7. **Staff reads of a team's data are audited** through `getTeamData(ctx, team, what)` or `auditRead`. Founders see these at `/access`. New staff views of founder data must audit too.
 8. **AI must not sway gate votes.** Shadow verdicts stay sealed by RLS until a `gate_decisions` row exists, and advisor cards are hidden in the review room until then. Keep it that way.

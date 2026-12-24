@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InterviewInput } from "@/app/(founder)/(gated)/log/schemas";
 import { deriveSnapshot } from "@/lib/home/snapshot";
-import { logDateMax, pacificToday, inLogWindow } from "@/lib/dates";
+import { daysUntilPacific, logDateMax, pacificToday, inLogWindow } from "@/lib/dates";
 import { validatePoint } from "@/lib/ingest/manual";
 import type { TeamData } from "@/lib/data/types";
 
@@ -15,6 +15,22 @@ describe("pacificToday", () => {
   });
   it("logDateMax is Pacific today plus one day", () => {
     expect(logDateMax(new Date("2027-03-10T02:00:00Z"))).toBe("2027-03-10");
+  });
+});
+
+describe("daysUntilPacific", () => {
+  it("daysUntilPacific counts Pacific calendar days", () => {
+    // Across midnight UTC: 02:00 UTC on Mar 10 is still Mar 9 in San Diego.
+    expect(daysUntilPacific("2027-03-10", new Date("2027-03-10T02:00:00Z"))).toBe(1);
+    expect(daysUntilPacific("2027-03-10", new Date("2027-03-10T20:00:00Z"))).toBe(0);
+    expect(daysUntilPacific("2027-03-08", new Date("2027-03-10T02:00:00Z"))).toBe(-1);
+    // Across the DST change on 2027-03-14 (a 23-hour day): still whole calendar days.
+    expect(daysUntilPacific("2027-03-15", new Date("2027-03-13T20:00:00Z"))).toBe(2);
+    expect(daysUntilPacific("2027-03-15", new Date("2027-03-15T06:30:00Z"))).toBe(1); // 23:30 PDT Mar 14
+    expect(daysUntilPacific("2027-03-15", new Date("2027-03-15T07:30:00Z"))).toBe(0); // 00:30 PDT Mar 15
+    expect(daysUntilPacific("2027-03-20", new Date("2027-03-10T20:00:00Z"))).toBe(10);
+    // And the November change back.
+    expect(daysUntilPacific("2027-11-08", new Date("2027-11-06T20:00:00Z"))).toBe(2);
   });
 });
 

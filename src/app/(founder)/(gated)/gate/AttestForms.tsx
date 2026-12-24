@@ -16,7 +16,7 @@ export function LlcForm({ formed }: { formed: boolean }) {
   const [state, action, pending] = useActionState<FormState, FormData>(saveLlcFormed, {});
   return (
     <form action={action} className="form">
-      <label>
+      <label className="radio">
         <input name="llc_formed" type="checkbox" defaultChecked={formed} /> Our LLC is formed
       </label>
       <Msg state={state} />

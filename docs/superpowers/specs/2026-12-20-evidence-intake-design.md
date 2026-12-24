@@ -302,13 +302,13 @@ export function computeSignals(
 | Trigger | Fires when | Reason shown (numbers only) |
 | --- | --- | --- |
 | `checklist_complete` | `next = team.tier + 1 <= 5`, `checklist(next, data).complete`, and `!openSubmission` | "Tier 2 checklist: 3 of 3 items met" (plus "gate in 74 days" when the tier has a gate day) |
-| `stalled` | `riskOf(data, now) === "stalled"`, imported from `src/lib/staff/cohort.ts` | "16 days since last entry": `floor((now - newestActivity(data)) / day)` |
+| `stalled` | `riskOf(data, now) === "stalled"`, imported from `src/lib/staff/risk.ts` | "16 days since last entry": `ceil((now - newestActivity(data)) / day)`, so it is always above 14 when stalled |
 | `gate_soon` | `next` is 2, 3 or 4, `0 <= daysUntilPacific(gateDays[next], now) <= GATE_SOON_DAYS (14)`, and the checklist is not complete | "gate in 9 days, 2 of 3 items missing" |
 | `meeting_requested` | `meetingRequestedAt !== null` | "asked 1 day ago" / "asked today" |
 
 Notes, checked against the code:
 
-- **Stalled reuses the existing rule exactly.** `newestActivity` and `riskOf` in `cohort.ts` are private today. P2 adds `export` to both and changes nothing else. The rule:
+- **Stalled reuses the existing rule exactly.** P2 moves `STALLED_AFTER_DAYS`, `newestActivity` and `riskOf` unchanged from `cohort.ts` into the pure module `src/lib/staff/risk.ts`, which both `cohort.ts` (re-exporting them) and `compute.ts` import. So `compute.ts` and `cohort.ts` don't import each other, and nothing `compute.ts` reaches touches the database; a test follows its imports transitively. The rule:
   - Activity means an interview (`held_on`), an experiment (`created_at`), a metric point (`period_start`) or a decision (`created_at`). Spend does not count.
   - The threshold is more than `STALLED_AFTER_DAYS` (14) days.
   - A team with no rows at all is `thin_data`, never `stalled`. So a team that has never logged anything is not flagged (open question S1).
@@ -344,11 +344,12 @@ Nothing in 0013 touches `teams`. A test asserts that `teams.tier` doesn't change
 
 - **Writes happen only in `/api/cron/daily`.** The route already uses `adminClient()`, which is an allowed path. For each team it calls `loadTeamData(admin, id)`, reads open submissions, runs `computeSignals`, then calls `sync_team_nudges`.
   - **Why the cron.** It is the one place that already runs with the service role. One daily write keeps the digest and the list consistent. Writing on page load would need either a new `adminClient()` path (a rule 1 amendment) or a grant that lets staff forge computed nudges.
-- **Signals run before the LLM check.** Today the route returns 500 ("LLM is not configured") before doing anything when `llmFromEnv()` throws, which it does on Vercel without `LLM_MODE=real`. Signals and the digest must not depend on AI, so P2 runs them first, each in its own `try/catch`. A signals failure never stops advisors or shadows, and the reverse holds too. The response JSON gains `signals: { opened, resolved, reopened, failed }` and `digest: { sent, recipients } | { skipped: "none_open" | "already_sent" | "no_recipients" }`.
+- **Signals run before the LLM check.** Today the route returns 500 ("LLM is not configured") before doing anything when `llmFromEnv()` throws, which it does on Vercel without `LLM_MODE=real`. Signals and the digest must not depend on AI, so P2 runs them first, each in its own `try/catch`. A signals failure never stops advisors or shadows, and the reverse holds too. The response JSON gains `signals: { opened, resolved, reopened, failed }` and `digest: { sent, recipients, failed } | { skipped: "none_open" | "already_sent" | "no_recipients" }`. `failed` counts recipients whose send failed, so a partial failure shows in the cron JSON.
 - **Every read checks live.** Both `/staff` and `/gate` already load fresh team data, so both run `computeSignals` on it and join the result to the active nudge rows by `(team_id, trigger)`:
   - A nudge whose condition no longer holds is hidden right away, for example a founder who logged an interview at 9 AM. The cron resolves it the next morning.
   - The numbers shown are always the live ones.
   - A live signal with no row yet is shown as "New since this morning's 6 AM check". It has no buttons, because there is no row to act on until the next cron.
+  - A snooze that has run out (`snoozed_until <= now`) is shown as open on read (`mergeLive`), although the row is reopened only at the next 6 AM cron. "Snooze 7 days" stores `now() + 7 days`, so without this a snooze pressed at 09:00 would read "snoozed" until the morning of day 8.
 - **Auto-resolve.** A computed nudge resolves with `condition_cleared` at the first cron after its condition clears, whatever its state, `booked` and `snoozed` included. `meeting_requested` resolves only when staff press Booked.
 - **No hard cap.** The cron adds no schedule, so the Vercel Hobby run count is unchanged.
 
@@ -374,7 +375,7 @@ Nothing in 0013 touches `teams`. A test asserts that `teams.tier` doesn't change
 
 - **Sent by the existing route.** It goes out from `/api/cron/daily` through `sendEmail` in `src/lib/email/send.ts`, so `EMAIL_MODE` fake and real behave as they do today: the email is logged locally and the send throws on Vercel unless the mode is `real`.
 - **Recipients.** These are profiles with `role = 'staff'`, read with the admin client in the cron. Keshif is left out by default because the partner gets bookings through their own tool (open question S4).
-  - `DIGEST_MAX_RECIPIENTS = 5` (in `src/lib/signals/limits.ts`) is a hard cap. Extra recipients are dropped and the cron logs it.
+  - `DIGEST_MAX_RECIPIENTS = 5` (in `src/lib/signals/limits.ts`) is a hard cap. Recipients are taken in profile name order, then email, so who is dropped is predictable: the first five by name. Extra recipients are dropped and the cron logs it. An opt-in flag on profiles is open question S11.
 - **Content.** Team names, trigger labels and one link to `${siteUrl()}/staff`. Nothing else: no reason numbers, no evidence, no per-team links. Example:
 
   ```
@@ -389,8 +390,8 @@ Nothing in 0013 touches `teams`. A test asserts that `teams.tier` doesn't change
   ```
 
   The labels come from one map: "checklist complete", "stalled", "gate day soon, items missing", "asked for a meeting". Only `state = 'open'` nudges are included. An acknowledged, booked or still-snoozed nudge drops out, so Acknowledge is what stops the repeat.
-- **When it is skipped.** With no open nudges, no email is sent. The cron claims a `nudge_digests` row for today's Pacific date before sending. If every send fails, it deletes the claim so a manual rerun can retry.
-- **Audit.** Each email names teams to people, so for each (recipient, team) the cron inserts `audit_log (reader_id = recipient, team_id, what = 'meeting_digest')`. This uses the admin client, which is the allowed path for audit inserts. Founders see "Was named in the daily meeting email" at `/access`. At most 5 × 10 = 50 rows a day.
+- **When it is skipped.** With no open nudges, no email is sent. The cron claims a `nudge_digests` row for today's Pacific date before sending. If every send fails, it deletes the claim (and that run's audit rows) so a manual rerun can retry. If only some sends fail, the claim stays and those recipients get nothing that day; the cron JSON reports `failed` and the log says "reached N of M".
+- **Audit.** Each email names teams to people, so for each (recipient, team) the cron inserts `audit_log (reader_id = recipient, team_id, what = 'meeting_digest')`. The rows are written right after the claim and before any send. If that insert fails, nothing is sent and the claim is released, so a team is never named without a row at `/access`. A row for a send that then failed stays: over-reporting is the safe side. This uses the admin client, which is the allowed path for audit inserts. Founders see "Was named in the daily meeting email" at `/access`. At most 5 × 10 = 50 rows a day.
 - **Quota (Resend free: 100 a day, 3,000 a month, inbound mail counted in the same quota).** The digest uses 0 to 5 sends a day, at most 150 a month, or 5% of the daily quota. Sign-in links and invites keep the rest until P5's inbound cap is set. That cap must count these 5 (Mega's answer 5).
 
 ### Founder side: /gate prompt, booking link, Ask button
@@ -403,7 +404,7 @@ On `/gate`, when `list.complete && !waiting`, a card above "Ask for review" show
 
 - **The booking link.** `bookingLink(process.env.KESHIF_BOOKING_URL, { name, email })` in `src/lib/signals/booking.ts`. The name and email come from the founder's own `profiles` row, read through `ctx.db`.
   - **Invalid URLs.** An unset value, a value that doesn't parse, or a non-https URL gives `null`, so no link is shown. A misconfigured URL is logged once.
-  - **Prefill.** When the host is in the known list (`calendly.com`, `cal.com`, `app.cal.com`), the helper adds `name` and `email` with `encodeURIComponent`, replacing any existing ones. Spaces become `%20` and `@` becomes `%40`. Calendly documents `name` and `email` (also `first_name` and `last_name`) and asks for `%20` for spaces. Cal.com documents `name` and `email` and asks for `@` as `%40`.
+  - **Prefill.** Skipped when the founder's name or email is empty (the link is then plain). When the host is in the known list (`calendly.com`, `cal.com`, `app.cal.com`), the helper adds `name` and `email` with `encodeURIComponent`, replacing any existing ones. Spaces become `%20` and `@` becomes `%40`. Calendly documents `name` and `email` (also `first_name` and `last_name`) and asks for `%20` for spaces. Cal.com documents `name` and `email` and asks for `@` as `%40`.
   - **Other hosts** get the plain URL with nothing added, so the founder's email never goes to an unknown host. Custom Cal.com domains count as unknown.
   - **Rendering.** It is a plain `<a target="_blank" rel="noopener noreferrer">`, so the dashboard URL isn't sent as the referrer. The founder's details reach the booking tool only when they click.
   - **Server-only variable.** `KESHIF_BOOKING_URL` is read on the server only, so there is no `NEXT_PUBLIC_` variable.
@@ -415,12 +416,13 @@ On `/gate`, when `list.complete && !waiting`, a card above "Ask for review" show
 - **"Ask SIC for a meeting."** `requestMeetingAction` in `src/app/(founder)/(gated)/gate/meeting-actions.ts` (`"use server"`) reads no form fields. It builds the `Ctx` with `getCtx()`, requires the founder role, and calls `requestMeeting(ctx)`, which calls `ctx.db.rpc("request_meeting")`. The database finds the team from the session, so a team id sent by the client is never used.
   - The button shows on `/gate` all the time, not only when the checklist is complete: a stuck founder needs it most. Open question S5.
   - On success: "Sent. SIC staff see it on their dashboard now and in the 6 AM email."
-  - During the cooldown: "You asked in the last 24 hours. SIC staff already have it."
+  - While a request is still open: "You already asked on Jan 3. SIC staff have it." Nothing new is created.
+  - During the cooldown (the last request was closed less than 24 hours ago): "You asked in the last 24 hours. Ask again tomorrow if you still need a meeting."
 - **"What SIC sees about your team"** is a section on `/gate`. It lists the same live signals with the same numbers staff see, worded for the founder, with the nudge state:
 
   | Signal | Founder wording |
   | --- | --- |
-  | `stalled` | "16 days since your last entry. SIC is told after 14." |
+  | `stalled` | "16 days since your last entry. SIC is told after 14." (Any part of a day counts as a day, so a stalled team always reads 15 or more.) |
   | `gate_soon` | "Gate day in 9 days, 2 of 3 items missing." |
   | `checklist_complete` | "Tier 2 checklist complete (3 of 3). SIC is told you are eligible for review." |
   | `meeting_requested` | "You asked for a meeting today." |
@@ -434,7 +436,8 @@ On `/gate`, when `list.complete && !waiting`, a card above "Ask for review" show
   | live, no row yet | "Goes on SIC's list at 6 AM" |
   | nothing | "SIC is not being told anything about your team right now." |
 
-  The founder home gets a one-line notice above `HomeView`, added in `src/app/(founder)/(gated)/page.tsx`, not inside `HomeView`, which the staff page also renders. It appears only when there is at least one signal: "SIC has been told: stalled. See Gate." So founders don't have to find `/gate` to learn what staff see.
+  The founder home gets a one-line notice above `HomeView`, added in `src/app/(founder)/(gated)/page.tsx`, not inside `HomeView`, which the staff page also renders. It appears only when there is at least one signal, and is built from the same live merge as `/gate`, so it never says SIC was told about a signal that has no row yet. Signals with a row: "On SIC's list about your team: stalled. See Gate." Signals with no row yet: "Goes on SIC's list at 6 AM: stalled. See Gate." Both kinds: "On SIC's list about your team: asked for a meeting. Joins the list at 6 AM: stalled. See Gate." So founders don't have to find `/gate` to learn what staff see.
+- **When signals can't be read.** On `/gate` the nudge and open-submission reads are guarded on their own. If they fail, the checklist, the prompt and "Ask for review" still render, and the signals section says "This list could not be loaded just now. Reload the page to try again." rather than "nothing". The home page drops the notice in the same case.
 - **No staff-only fields.** Founders can select every column of their own nudges. The only thing they can't resolve is `acted_by` to a name, because founders can't read staff profiles. The page shows "SIC staff" plus the date instead. Who read the data, by name, is already at `/access`.
 - **Consent text.** Proposed extra bullet on `/consent`, pending James (open question 5, consent wording): "If nothing new is logged for 14 days, a gate is near with items missing, or your checklist is complete, SIC staff are told so they can offer a meeting. You see the same list on your Gate page."
 
@@ -465,6 +468,10 @@ On `/gate`, when `list.complete && !waiting`, a card above "Ask for review" show
 - **S5.** Should "Ask SIC for a meeting" show always (proposed) or only when the checklist is complete, as in the brief?
 - **S6.** Backdated entries. Stalled uses `held_on` and `period_start`, so an interview logged today but dated 20 days ago does not clear "stalled". This already happens with typed entries; imports will make it more common. Keep it, or count `created_at` as activity? Activity tables other than experiments and decisions have no `created_at`.
 - **S7.** Is the 24-hour cooldown on meeting requests right?
+- **S8.** Acknowledged and booked computed nudges never re-alert. An acknowledged or booked `stalled` or `gate_soon` nudge stays in "Handled" for as long as its condition holds, possibly weeks, and the digest lists only `open` nudges. Proposed: keep it for the pilot; if James wants a reminder, reopen acknowledged computed nudges after N days (N = 14?) in `sync_team_nudges`.
+- **S9.** A staff booking release is lost when the nudge auto-resolves. `booking_released_at` lives on the `checklist_complete` nudge. If a submission opens (the nudge resolves) and is then decided "sprint again", a fresh nudge opens without the release, so in `staff` mode the founder loses the link until staff release it again. Proposed: accept it (a sprint-again team should be looked at again before booking); the alternative is to carry the release over in `sync_team_nudges`.
+- **S10.** `tests/db/schema.test.ts` shells out to `psql`. GitHub's runner has it, but AGENTS.md lists only Docker as a local prerequisite. Proposed: add the `psql` client to the AGENTS.md prerequisites; the alternatives are `docker exec` into the Supabase container or a test-only SQL function.
+- **S11.** The digest has no switch of its own, and the recipient cap is by name. It sends whenever `EMAIL_MODE=real`, which production needs for sign-in links, so staff start getting it as soon as production email is on. Proposed: add a `DIGEST_MODE` switch (off unless set to `on`) before production email is turned on. Also: should staff opt in on their profile instead of the first five by name?
 
 
 ## Extraction (D5)
@@ -683,12 +690,12 @@ Each has a recommendation where one is reasonable, and the work parked until it 
 13. **Contents read** is question 1; listed again here because it was raised separately.
 14. **Founder's own notes vs Granola's summary.** Checked in Granola's API reference: they are separate fields (`private_notes_*` vs `summary_*`), but private notes come only with the note creator's own key. So it works if each founder connects their own key and records the interview themselves; a note shared with them gives no founder notes, and by question 3 `notes` is then left blank for the founder to fill. Still to test with a student account. Parked: nothing beyond question 2.
 15. **Metric collision rule.** Decided (Decisions log, 4): the founder picks, the existing value is kept by default, both shown side by side. Still open: the same rule when the existing value is itself imported, and when two drafts in the inbox collide with each other. Recommendation: same rule in both cases; the second draft waits until the first is confirmed or discarded. Note: `metric_points` RLS (migration 0004) lets founders write only `source` `typed` or `csv`, so replacing a value goes through the confirm function. Parked: nothing; P1 builds the decided rule and the recommendation, and changes if James says otherwise.
-16. **Backdated imports don't clear "stalled".** `riskOf` in `src/lib/staff/cohort.ts` uses `held_on` for interviews and `period_start` for metrics. A founder who confirms ten old interviews today stays stalled. Recommendation: keep the rule (it measures when work happened, not when it was logged), and show "N entries confirmed this week" next to the stalled nudge so staff see the backlog was logged. Also confirm that GitHub weekly activity should count as activity for stalled. Parked: the GitHub part of the stalled rule (P4). Options from the drafts design: (a) event dates only, as today; (b) also count `imported_at`; (c) count `imported_at` only when the event date is within N days. `imported_at` is stored from P1 either way, so any option can be switched on later. Same question as S6.
+16. **Backdated imports don't clear "stalled".** `riskOf` in `src/lib/staff/risk.ts` (moved from `cohort.ts` in P2) uses `held_on` for interviews and `period_start` for metrics. A founder who confirms ten old interviews today stays stalled. Recommendation: keep the rule (it measures when work happened, not when it was logged), and show "N entries confirmed this week" next to the stalled nudge so staff see the backlog was logged. Also confirm that GitHub weekly activity should count as activity for stalled. Parked: the GitHub part of the stalled rule (P4). Options from the drafts design: (a) event dates only, as today; (b) also count `imported_at`; (c) count `imported_at` only when the event date is within N days. `imported_at` is stored from P1 either way, so any option can be switched on later. Same question as S6.
 17. **Audit finding: the staff founder page shows live advisor cards to committee voters while a submission is undecided.** Verified: `src/app/staff/founder/[teamId]/page.tsx` loads `advisor_cards` with no check on the latest submission's decision; the review room hides them. AGENTS.md rule 8 says advisor cards are hidden in the review room until a decision. Intended? Recommendation: hide them on that page too for committee members while a submission is undecided; a small fix PR. Parked: nothing in this feature.
 18. **Daily digest recipients.** Staff only, or Keshif too? Should reviewers see nudges? Recommendation: staff only for the email; staff and Keshif on `/staff`; reviewers not. Parked: nothing; built as recommended.
 19. **Audit finding: the spec calls the repo private, but it is public.** Verified through the GitHub API: `startup-incubator-club/sic-founder-dashboard` is public. Matters here because the GitHub App's settings and webhook paths will be visible. Recommendation: fine if no secret is ever committed (AGENTS.md already requires it); correct the v1 spec's wording. Parked: nothing.
 20. **Audit finding: consent is checked only in `src/app/(founder)/(gated)/layout.tsx`.** Verified: `hasConsented` is used nowhere else, so server actions don't re-check. Recommendation: add the check to the founder action helper; every new intake action checks it regardless. Parked: nothing.
-21. **Section-level questions.** The drafts section lists B1 to B6 (chat and paste labels are no stronger than typed; spend has no date; re-drafting after reconnect; the 200 pending-draft cap; consent re-check in confirm). The signals section lists S1 to S7 (never-logging teams; booking release; reviewers and the meeting list; digest recipients and cap; when the Ask button shows; backdated entries; the 24-hour request cooldown). Each has a proposed default that the build follows until James answers.
+21. **Section-level questions.** The drafts section lists B1 to B6 (chat and paste labels are no stronger than typed; spend has no date; re-drafting after reconnect; the 200 pending-draft cap; consent re-check in confirm). The signals section lists S1 to S11 (never-logging teams; booking release; reviewers and the meeting list; digest recipients and cap; when the Ask button shows; backdated entries; the 24-hour request cooldown; acknowledged and booked nudges never re-alerting; a staff booking release lost when the nudge auto-resolves; the schema test needing `psql`; no separate digest switch and the by-name recipient cap). Each has a proposed default that the build follows until James answers.
 
 ## Decisions log
 

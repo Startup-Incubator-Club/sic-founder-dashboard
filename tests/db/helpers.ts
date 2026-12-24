@@ -67,8 +67,11 @@ const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
 export async function resetDb(): Promise<void> {
   const admin = adminClient();
-  // Children before parents. Every filter matches all rows (nil uuid never exists).
-  const tables: [string, string][] = [
+  // Children before parents. Every filter matches all rows (nil uuid never exists; the
+  // optional third value is the never-matching value for a non-uuid key).
+  const tables: [string, string, string?][] = [
+    ["nudges", "id"],
+    ["nudge_digests", "sent_on", "1900-01-01"],
     ["invites", "id"],
     ["gate_decisions", "id"],
     ["gate_votes", "id"],
@@ -85,8 +88,8 @@ export async function resetDb(): Promise<void> {
     ["teams", "id"],
     ["profiles", "id"],
   ];
-  for (const [table, col] of tables) {
-    const { error } = await admin.from(table).delete().neq(col, NIL_UUID);
+  for (const [table, col, never = NIL_UUID] of tables) {
+    const { error } = await admin.from(table).delete().neq(col, never);
     if (error) throw new Error(`resetDb ${table}: ${error.message}`);
   }
 

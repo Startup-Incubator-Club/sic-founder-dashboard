@@ -28,3 +28,13 @@ export function inLogWindow(date: string, now: Date = new Date()): boolean {
 }
 
 export const LOG_WINDOW_MESSAGE = "date must be between 2026-01-01 and tomorrow";
+
+/**
+ * Whole Pacific calendar days from today (Pacific) to `day` (YYYY-MM-DD): 0 on the day
+ * itself, negative once it has passed. Counts dates, not hours, so DST does not matter.
+ */
+export function daysUntilPacific(day: string, now: Date = new Date()): number {
+  const target = Date.parse(`${day}T00:00:00Z`);
+  const today = Date.parse(`${pacificToday(now)}T00:00:00Z`);
+  return Math.round((target - today) / DAY_MS);
+}

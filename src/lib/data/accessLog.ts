@@ -9,7 +9,9 @@ export function accessWhat(what: string): string {
     case "team_data":
       return "Opened the team data";
     case "cohort_summary":
-      return "Saw the team in the cohort overview";
+      return "Saw the team in the cohort overview and meeting list";
+    case "meeting_digest":
+      return "Was named in the daily meeting email";
     case "gate_snapshot":
       return "Reviewed the gate submission";
     default:

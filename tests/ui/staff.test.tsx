@@ -24,6 +24,8 @@ import StaffLayout from "@/app/staff/layout";
 import StaffHome from "@/app/staff/page";
 import { ReviewView } from "@/components/staff/ReviewView";
 import { STANDING_QUESTIONS, SPEND_QUESTION } from "@/lib/gates/questions";
+import { nudgeAction } from "@/app/staff/meeting-actions";
+import { syncAllTeams } from "@/lib/signals/sync";
 import { cohortRows } from "@/lib/staff/cohort";
 import { reviewAdvisorCards } from "@/lib/staff/reviewCards";
 import { getCtx } from "@/lib/supabase/server";
@@ -116,6 +118,185 @@ describe("audit of staff reads", () => {
     as.mockResolvedValue(await ctxFor(seed.users.keshifUser));
     await StaffHome();
     expect(await auditWhat(seed.teams.thin, seed.users.keshifUser)).toEqual(["cohort_summary"]);
+  });
+});
+
+describe("Needs a meeting (signals)", () => {
+  // Runs before the review room below submits the strong team for Tier 2: order matters.
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  const BANNED = /\b(ready|passed|cleared)\b/i;
+  const meetingList = (page: string) =>
+    /<section><h2>Needs a meeting<\/h2>[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+  const staffHtml = async (id: string) => {
+    as.mockResolvedValue(await ctxFor(id));
+    return renderToStaticMarkup(await StaffHome());
+  };
+  const active = async (team: string, trigger: string) =>
+    (
+      await admin
+        .from("nudges")
+        .select("*")
+        .eq("team_id", team)
+        .eq("trigger", trigger)
+        .neq("state", "resolved")
+    ).data ?? [];
+
+  beforeEach(async () => {
+    await admin.from("nudges").delete().neq("id", NIL);
+  });
+
+  it("cohortRows returns live signals per team", async () => {
+    const rows = await cohortRows(await ctxFor(seed.users.staffUser), now);
+    const by = Object.fromEntries(rows.map((r) => [r.teamId, r]));
+    expect(by[seed.teams.stalled].signals.map((s) => s.trigger)).toContain("stalled");
+    expect(by[seed.teams.strong].signals.map((s) => s.trigger)).toContain("checklist_complete");
+    expect(by[seed.teams.strong].signals.map((s) => s.trigger)).not.toContain("stalled");
+    expect(by[seed.teams.new].signals.map((s) => s.trigger)).not.toContain("stalled");
+    for (const r of rows) expect(r.nudges).toEqual([]);
+  });
+
+  it("/staff shows the Needs a meeting list to staff with reason numbers and buttons", async () => {
+    await syncAllTeams(now);
+    for (const who of [seed.users.staffUser, seed.users.keshifUser]) {
+      const list = meetingList(await staffHtml(who));
+      expect(list).toContain("Needs a meeting");
+      expect(list).toContain("Stalled Labs");
+      expect(list).toMatch(/\d+ days? since last entry/);
+      expect(list).toContain("Strong Co");
+      expect(list).toMatch(/Tier 2 checklist: 3 of 3 items met/);
+      expect(list).toContain("Acknowledge");
+      expect(list).toContain("Snooze 7 days");
+      expect(list).toContain("Booked");
+      expect(list).not.toMatch(BANNED);
+      // Default release mode is auto: no release button.
+      expect(list).not.toContain("Release booking link");
+    }
+  });
+
+  it("the Release booking link button shows only in staff release mode, on checklist_complete", async () => {
+    vi.stubEnv("KESHIF_BOOKING_RELEASE", "staff");
+    try {
+      await syncAllTeams(now);
+      const list = meetingList(await staffHtml(seed.users.staffUser));
+      expect(list.match(/Release booking link/g)).toHaveLength(1);
+      const strongCard = /Strong Co[\s\S]*?<\/article>/.exec(list)?.[0] ?? "";
+      expect(strongCard).toContain("Release booking link");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("/staff hides the meeting list from reviewers", async () => {
+    await syncAllTeams(now);
+    for (const who of [seed.users.reviewerUser, seed.users.conflictedReviewer]) {
+      const page = await staffHtml(who);
+      expect(page).not.toContain("Needs a meeting");
+      expect(page).not.toContain("Snooze 7 days");
+    }
+  });
+
+  it("the meeting list writes no extra audit rows beyond cohort_summary", async () => {
+    await syncAllTeams(now);
+    await staffHtml(seed.users.staffUser);
+    for (const team of Object.values(seed.teams)) {
+      expect(await auditWhat(team, seed.users.staffUser)).toEqual(["cohort_summary"]);
+    }
+  });
+
+  it("a live signal without a row shows as new since 6 AM, without buttons", async () => {
+    const list = meetingList(await staffHtml(seed.users.staffUser));
+    expect(list).toContain("Stalled Labs");
+    expect(list).toContain("New since this morning&#x27;s 6 AM check");
+    expect(list).not.toContain("<form");
+    expect(list).not.toContain("Acknowledge");
+  });
+
+  it("a nudge whose condition cleared since the cron is hidden", async () => {
+    await syncAllTeams(now);
+    expect(await active(seed.teams.stalled, "stalled")).toHaveLength(1);
+    const fresh = await admin
+      .from("interviews")
+      .insert({ team_id: seed.teams.stalled, held_on: now.toISOString().slice(0, 10), person: "Fresh (fake)", notes: "n" })
+      .select("id")
+      .single();
+    expect(fresh.error).toBeNull();
+    try {
+      const list = meetingList(await staffHtml(seed.users.staffUser));
+      expect(list).not.toMatch(/Stalled Labs[^<]*<\/strong><\/a>: stalled/);
+      expect(list).not.toMatch(/Stalled Labs[\s\S]{0,200}since last entry/);
+      // The row is still there until the next cron.
+      expect(await active(seed.teams.stalled, "stalled")).toHaveLength(1);
+    } finally {
+      await admin.from("interviews").delete().eq("id", fresh.data!.id);
+    }
+  });
+
+  it("founders cannot load the meeting list", async () => {
+    as.mockResolvedValue(await ctxFor(seed.users.stalled));
+    await expect(StaffHome()).rejects.toThrow("REDIRECT:/");
+  });
+
+  describe("nudgeAction", () => {
+    const form = (fields: Record<string, string>) => {
+      const f = new FormData();
+      for (const [k, v] of Object.entries(fields)) f.set(k, v);
+      return f;
+    };
+
+    it("nudgeAction validates input and uses the session", async () => {
+      await syncAllTeams(now);
+      const [n] = await active(seed.teams.stalled, "stalled");
+      as.mockResolvedValue(await ctxFor(seed.users.staffUser));
+      expect((await nudgeAction({}, form({ nudgeId: "not-a-uuid", action: "acknowledge" }))).ok).toBe(false);
+      expect((await nudgeAction({}, form({ nudgeId: n.id, action: "resolve" }))).ok).toBe(false);
+      expect((await nudgeAction({}, form({ nudgeId: n.id }))).ok).toBe(false);
+      expect((await active(seed.teams.stalled, "stalled"))[0].state).toBe("open");
+
+      as.mockResolvedValue(await ctxFor(seed.users.stalled));
+      await expect(nudgeAction({}, form({ nudgeId: n.id, action: "acknowledge" }))).rejects.toThrow("REDIRECT:/");
+      as.mockResolvedValue(null);
+      await expect(nudgeAction({}, form({ nudgeId: n.id, action: "acknowledge" }))).rejects.toThrow(
+        "REDIRECT:/login",
+      );
+      // A reviewer reaches the database, which refuses.
+      as.mockResolvedValue(await ctxFor(seed.users.reviewerUser));
+      expect((await nudgeAction({}, form({ nudgeId: n.id, action: "acknowledge" }))).ok).toBe(false);
+      expect((await active(seed.teams.stalled, "stalled"))[0].state).toBe("open");
+
+      as.mockResolvedValue(await ctxFor(seed.users.staffUser));
+      expect((await nudgeAction({}, form({ nudgeId: n.id, action: "acknowledge" }))).ok).toBe(true);
+      expect((await active(seed.teams.stalled, "stalled"))[0]).toMatchObject({
+        state: "acknowledged",
+        acted_by: seed.users.staffUser,
+      });
+    });
+
+    it("nudgeAction ignores any team or user id in the form", async () => {
+      await syncAllTeams(now);
+      const [n] = await active(seed.teams.stalled, "stalled");
+      as.mockResolvedValue(await ctxFor(seed.users.keshifUser));
+      const res = await nudgeAction(
+        {},
+        form({
+          nudgeId: n.id,
+          action: "snooze",
+          teamId: seed.teams.strong,
+          userId: seed.users.staffUser,
+          acted_by: seed.users.staffUser,
+          days: "365",
+        }),
+      );
+      expect(res.ok).toBe(true);
+      const after = (await active(seed.teams.stalled, "stalled"))[0];
+      expect(after.state).toBe("snoozed");
+      expect(after.acted_by).toBe(seed.users.keshifUser);
+      expect(Date.parse(after.snoozed_until) - Date.now()).toBeLessThan(7 * 86_400_000 + 5 * 60_000);
+      expect(Date.parse(after.snoozed_until) - Date.now()).toBeGreaterThan(7 * 86_400_000 - 5 * 60_000);
+      // The strong team's nudges are untouched.
+      for (const x of (await admin.from("nudges").select("state").eq("team_id", seed.teams.strong)).data ?? []) {
+        expect(x.state).toBe("open");
+      }
+    });
   });
 });
 
