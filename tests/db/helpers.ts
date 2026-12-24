@@ -86,6 +86,10 @@ export async function resetDb(): Promise<void> {
     // Evidence rows reference drafts (draft_id), so drafts go after the evidence tables.
     ["intake_drafts", "id"],
     ["intake_runs", "id"],
+    ["intake_webhook_events", "event_id", "~never~"],
+    ["intake_items", "team_id"],
+    ["intake_secrets", "id"],
+    ["intake_connections", "id"],
     ["conflicts", "team_id"],
     ["team_members", "team_id"],
     ["teams", "id"],

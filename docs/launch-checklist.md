@@ -26,9 +26,12 @@ Everything here is run by a person. Nothing in the repo deploys itself.
   - [ ] `KESHIF_BOOKING_URL` = the Keshif partner's https Calendly or Cal.com link (optional: unset hides the booking link on `/gate`)
   - [ ] `KESHIF_BOOKING_RELEASE` = `auto` (default) or `staff` (pending James, open question S2)
   - [ ] `INTAKE_CHAT_MODE`: leave unset (off) until James approves the intake models (design doc 2026-12-20, Q11). `real` also needs `LLM_MODE=real`; `fake` refuses to run on Vercel
+  - [ ] `GRANOLA_MODE` = unset (off) until James approves the models and Granola access (design doc Q2, Q8, Q11); then `real`. Never `fake` on Vercel (it throws)
+  - [ ] `INTAKE_ENCRYPTION_KEY` = 32 random bytes, base64 (`openssl rand -base64 32`), **Production only**, only when Granola is switched on. Losing it means every founder reconnects; changing it needs the rotation step in `src/lib/intake/secrets.ts`
   - [ ] Do not set `SEED_PASSWORD` in production
 - [ ] Deploy to production.
 - [ ] Vercel schedules: confirm `daily-advisors` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ teams, failed, shadows, signals, digest }`. `signals` and `digest` run before the LLM check, so they appear even when the response is a 500 for the advisor part.
+- [ ] Vercel schedules: confirm `intake-sweep` (07:00, 13:00 and 19:00 America/Los_Angeles, `GET /api/cron/intake`) is active. With `GRANOLA_MODE` off it only prunes old webhook ids and answers `{ "granola": "off" }`. Together with `daily-advisors` that is about 124 scheduled runs a month, far under Hobby's 5,000 (design doc, Sync and scheduling).
 - [ ] Never run `npm run seed` against production.
 
 ## B. Before real founders (launch gates)
@@ -73,12 +76,15 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/log/*` | Founder logging: interviews, experiments, metrics, spend |
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep |
+| `/connections` | Founder connections: connect or disconnect Granola (versioned consent), status, and the Granola sync log |
 | `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |
 | `/staff/review/[submissionId]` | Committee review and votes |
 | `/staff/compare` | Human result next to the sealed shadow verdict |
 | `/api/health` | Health check |
 | `/api/cron/daily` | Syncs meeting signals (nudges) and sends the staff meeting digest (at most once per Pacific day), then daily advisors for every team, and retry of missing shadow verdicts. Needs `Authorization: Bearer $CRON_SECRET` |
+| `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids older than 7 days. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
+| `/api/webhooks/granola/[connectionId]` | Granola note events (Standard Webhooks signature, per-connection secret). 404 when `GRANOLA_MODE` is off or the connection is unknown; 401 on a bad signature; work runs after the 200 |
 
 ## E. Bootstrap (once, Supabase SQL editor)
 

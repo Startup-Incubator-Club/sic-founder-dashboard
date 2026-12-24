@@ -48,6 +48,7 @@ export default async function FounderLayout({ children }: { children: React.Reac
         <Link href="/log/spend">Spend</Link>
         <Link href="/gate">Gate</Link>
         <Link href="/prep">Sprint prep</Link>
+        <Link href="/connections">Connections</Link>
         <form action={signOut}>
           <button type="submit" className="link">Sign out</button>
         </form>

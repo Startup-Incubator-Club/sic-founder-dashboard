@@ -14,6 +14,10 @@ const TABLES = [
   "spend_entries",
   "intake_drafts",
   "intake_runs",
+  "intake_connections",
+  "intake_secrets",
+  "intake_webhook_events",
+  "intake_items",
 ];
 
 describe("core schema", () => {
