@@ -4,6 +4,7 @@ import { TierProgress } from "@/components/charts/TierProgress";
 import { AdvisorCards, type AdvisorCardView } from "@/components/home/AdvisorCards";
 import { HomeView } from "@/components/home/HomeView";
 import { AccessLogList } from "@/components/staff/AccessLogList";
+import { EvidenceOrigin } from "@/components/staff/EvidenceOrigin";
 import { teamAccessLog } from "@/lib/data/accessLog";
 import { getTeamData } from "@/lib/data/teamData";
 import { checklist } from "@/lib/gates/checklist";
@@ -70,6 +71,11 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
               <TierProgress items={list.items} />
             </>
           )}
+        </section>
+
+        <section>
+          <h2>Where the evidence came from</h2>
+          <EvidenceOrigin data={data} />
         </section>
 
         <section>

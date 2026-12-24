@@ -38,3 +38,17 @@ export function daysUntilPacific(day: string, now: Date = new Date()): number {
   const today = Date.parse(`${pacificToday(now)}T00:00:00Z`);
   return Math.round((target - today) / DAY_MS);
 }
+
+const PACIFIC_DATE_TIME = new Intl.DateTimeFormat("en-US", {
+  timeZone: PACIFIC,
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** A moment as a short San Diego date and time, e.g. "Dec 20, 9:41 AM"; "" for an unreadable value. */
+export function pacificDateTimeLabel(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : PACIFIC_DATE_TIME.format(d);
+}

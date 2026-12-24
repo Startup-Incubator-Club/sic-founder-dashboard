@@ -12,6 +12,8 @@ const TABLES = [
   "metric_points",
   "decisions",
   "spend_entries",
+  "intake_drafts",
+  "intake_runs",
 ];
 
 describe("core schema", () => {

@@ -83,6 +83,9 @@ export async function resetDb(): Promise<void> {
     ["metric_points", "id"],
     ["experiments", "id"],
     ["interviews", "id"],
+    // Evidence rows reference drafts (draft_id), so drafts go after the evidence tables.
+    ["intake_drafts", "id"],
+    ["intake_runs", "id"],
     ["conflicts", "team_id"],
     ["team_members", "team_id"],
     ["teams", "id"],

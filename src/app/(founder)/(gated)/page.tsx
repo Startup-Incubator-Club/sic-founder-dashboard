@@ -10,8 +10,10 @@ import { GATE_DAYS } from "@/lib/gates/tiers";
 import { computeSignals } from "@/lib/signals/compute";
 import { homeNotice } from "@/lib/signals/labels";
 import { activeNudges, meetingRequestedAt, mergeLive, openSubmissionTeams } from "@/lib/signals/nudges";
+import { chatModeOrOff } from "@/lib/intake/chatMode";
 import { getCtx, serverClient } from "@/lib/supabase/server";
 import { founderTeamId } from "../team";
+import { ChatBox } from "./ChatBox";
 
 export const dynamic = "force-dynamic";
 
@@ -64,13 +66,18 @@ export default async function HomePage() {
       advisorSlot={cards.length > 0 ? <AdvisorCards cards={cards} /> : null}
     />
   );
-  if (signals.length === 0) return home;
-  // HomeView is shared with the staff founder page, so the notice sits outside it.
+  // The chat box is hidden unless INTAKE_CHAT_MODE is on.
+  const chat = chatModeOrOff() !== "off" ? <ChatBox /> : null;
+  if (signals.length === 0 && !chat) return home;
+  // HomeView is shared with the staff founder page, so the notice and the chat box sit outside it.
   return (
     <>
-      <p className="card" role="status">
-        <Link href="/gate">{homeNotice(signals)}</Link>
-      </p>
+      {signals.length > 0 && (
+        <p className="card" role="status">
+          <Link href="/gate">{homeNotice(signals)}</Link>
+        </p>
+      )}
+      {chat}
       {home}
     </>
   );

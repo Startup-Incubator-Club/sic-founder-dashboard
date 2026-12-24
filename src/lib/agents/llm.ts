@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
+import { INTAKE_MODEL_QUOTE_MAX_CHARS } from "./limits";
 import { MODELS } from "./models";
 import { CITE_TABLES, type CardBody, type SprintPrep } from "./schemas";
 
@@ -26,21 +27,31 @@ export interface LlmClient {
     timeoutMs: number;
     /** Judgment calls (the shadow review) ask for more thought; omit for the model's default. */
     effort?: "high";
+    /** Output token limit for this call; omit for the default (16000). Intake calls set their own caps. */
+    maxTokens?: number;
+    /** false: never send the server-side fallback, so the model and cost stay as approved. Omit for the default. */
+    fallback?: false;
   }): Promise<T>;
 }
 
-/** The Messages request for one call. Haiku has no server-side fallback, so drafting sends none. */
+/**
+ * The Messages request for one call. Haiku has no server-side fallback, so drafting sends none.
+ * `maxTokens` and `fallback: false` are opt-in per call; without them the request is exactly as before.
+ * No tools are ever sent: every call is one turn with a fixed output schema.
+ */
 export function buildRequest<T>(args: {
   model: string;
   system: string;
   user: string;
   schema: z.ZodType<T>;
   effort?: "high";
+  maxTokens?: number;
+  fallback?: false;
 }) {
-  const withFallback = args.model !== MODELS.drafting;
+  const withFallback = args.fallback !== false && args.model !== MODELS.drafting;
   return {
     model: args.model,
-    max_tokens: 16000,
+    max_tokens: args.maxTokens ?? 16000,
     system: args.system,
     messages: [{ role: "user" as const, content: args.user }],
     output_config: {
@@ -63,6 +74,8 @@ export function anthropicClient(): LlmClient {
       schema,
       timeoutMs,
       effort,
+      maxTokens,
+      fallback,
     }: {
       model: string;
       system: string;
@@ -70,11 +83,13 @@ export function anthropicClient(): LlmClient {
       schema: z.ZodType<T>;
       timeoutMs: number;
       effort?: "high";
+      maxTokens?: number;
+      fallback?: false;
     }): Promise<T> {
       try {
         const client = new Anthropic();
         const res = await client.beta.messages.parse(
-          buildRequest({ model, system, user, schema, effort }),
+          buildRequest({ model, system, user, schema, effort, maxTokens, fallback }),
           { timeout: timeoutMs, maxRetries: 0 },
         );
         if (res.stop_reason === "refusal") throw new LlmError("refusal", "The model refused.");
@@ -163,10 +178,114 @@ const sprintPrepProducer: Producer = (user) => {
   };
 };
 
-// Ordered: the first producer whose output passes the caller's schema wins. The advisor,
-// shadow and sprint-prep outputs have disjoint required keys (cards / verdict / thought), so
-// no two of them ever satisfy the same schema.
-const PRODUCERS: Producer[] = [advisorProducer, shadowProducer, sprintPrepProducer];
+/** The untrusted block an intake prompt carries (src/lib/intake/wrap.ts), or "" when there is none. */
+function intakeSource(user: string): string {
+  return /<source_text origin="[a-z]+">\n([\s\S]*?)\n<\/source_text>/.exec(user)?.[1] ?? "";
+}
+
+/** Kinds an intake prompt asks for ("Kinds to look for: interview, spend"); all four when absent. */
+function intakeKinds(user: string): string[] {
+  const line = /^Kinds to look for: ([a-z, ]+)$/m.exec(user)?.[1];
+  const all = ["interview", "experiment", "metric", "spend"];
+  if (!line) return all;
+  const asked = line.split(",").map((k) => k.trim());
+  return all.filter((k) => asked.includes(k));
+}
+
+/** Canned intake sort: relevant when there is any text; spend when it shows a dollar amount, else interview. */
+const intakeSortProducer: Producer = (user) => {
+  const text = intakeSource(user).trim();
+  if (!text) return { relevance: "irrelevant", kinds: [] };
+  return { relevance: "relevant", kinds: [/\$\s?\d/.test(text) ? "spend" : "interview"] };
+};
+
+/**
+ * Canned intake extract: one draft of the first asked-for kind it can fill, quoting a whole line of the
+ * source verbatim (so the code's quote check passes locally) and taking any number from that same line.
+ * Every text field says "(demo)", so a canned draft is never mistaken for a real extraction.
+ */
+const intakeExtractProducer: Producer = (user) => {
+  const lines = intakeSource(user)
+    .split("\n")
+    .map((l) => l.trim())
+    // Quotable lines only: the extract schema takes quotes of at most INTAKE_MODEL_QUOTE_MAX_CHARS.
+    .filter((l) => l.length >= 8 && l.length <= INTAKE_MODEL_QUOTE_MAX_CHARS)
+    // Not a section heading such as "Founder's own notes:" or "Transcript:" (short, ends with a colon).
+    .filter((l) => !(l.endsWith(":") && l.length < 40));
+  const NUM = /\$?\d{1,3}(?:,\d{3})+(?:\.\d+)?|\$?\d+(?:\.\d+)?/;
+  const withNumber = (dollar: boolean) => {
+    for (const line of lines) {
+      const m = (dollar ? /\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/ : NUM).exec(line);
+      if (m) return { line, n: Number((dollar ? m[1] : m[0]).replace(/[$,\s]/g, "")) };
+    }
+    return null;
+  };
+  const note = "(demo) Canned draft, not a real extraction. Check every field before you confirm.";
+  for (const kind of intakeKinds(user)) {
+    if (kind === "interview" && lines[0]) {
+      return {
+        drafts: [
+          {
+            kind,
+            fields: { held_on: null, person: "(demo) the person in this text", notes: note, assumption: null },
+            quotes: [lines[0]],
+          },
+        ],
+      };
+    }
+    if (kind === "experiment" && lines[0]) {
+      return {
+        drafts: [
+          {
+            kind,
+            fields: { hypothesis: note, test: "(demo) the test described here", success_bar: "(demo) not stated", data: null, result: null },
+            quotes: [lines[0]],
+          },
+        ],
+      };
+    }
+    if (kind === "metric") {
+      const hit = withNumber(false);
+      if (hit) {
+        return {
+          drafts: [
+            {
+              kind,
+              fields: { metric: "(demo) metric", stage: "acquisition", value: hit.n, period_start: null },
+              quotes: [hit.line],
+            },
+          ],
+        };
+      }
+    }
+    if (kind === "spend") {
+      const hit = withNumber(true);
+      if (hit && hit.n * 100 <= 100_000_000) {
+        return {
+          drafts: [
+            {
+              kind,
+              fields: { amount_cents: Math.round(hit.n * 100), what: "(demo) what this paid for", outcome_bought: null },
+              quotes: [hit.line],
+            },
+          ],
+        };
+      }
+    }
+  }
+  return { drafts: [] };
+};
+
+// Ordered: the first producer whose output passes the caller's schema wins. Each output has a
+// required top-level key no other producer emits (cards / verdict / thought / relevance / drafts),
+// and the intake schemas are strict, so no two producers ever satisfy the same schema.
+const PRODUCERS: Producer[] = [
+  advisorProducer,
+  shadowProducer,
+  sprintPrepProducer,
+  intakeSortProducer,
+  intakeExtractProducer,
+];
 
 /** Canned client for local dev and tests: no network, no key, no cost. */
 export function demoLlm(): LlmClient {

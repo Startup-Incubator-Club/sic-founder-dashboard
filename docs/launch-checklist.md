@@ -6,7 +6,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 - [ ] Create the Supabase project (Free until Jan 25). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
-- [ ] `npx supabase db push` (applies migrations 0001 to 0013).
+- [ ] `npx supabase db push` (applies migrations 0001 to 0014).
 - [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
@@ -25,6 +25,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
   - [ ] `CRON_SECRET` = random, at least 16 characters
   - [ ] `KESHIF_BOOKING_URL` = the Keshif partner's https Calendly or Cal.com link (optional: unset hides the booking link on `/gate`)
   - [ ] `KESHIF_BOOKING_RELEASE` = `auto` (default) or `staff` (pending James, open question S2)
+  - [ ] `INTAKE_CHAT_MODE`: leave unset (off) until James approves the intake models (design doc 2026-12-20, Q11). `real` also needs `LLM_MODE=real`; `fake` refuses to run on Vercel
   - [ ] Do not set `SEED_PASSWORD` in production
 - [ ] Deploy to production.
 - [ ] Vercel schedules: confirm `daily-advisors` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ teams, failed, shadows, signals, digest }`. `signals` and `digest` run before the LLM check, so they appear even when the response is a 500 for the advisor part.
@@ -66,7 +67,9 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/login` | Password sign-in, and "Email me a sign-in link" (10 minute cooldown per email) |
 | `/auth/confirm` | Verifies emailed links (invite and sign-in; links expire in 1 hour) |
 | `/consent` | Founder consent screen |
-| `/` | Founder home: advisor cards, decisions |
+| `/` | Founder home: advisor cards, decisions, and the "Tell us what happened" chat box (only when `INTAKE_CHAT_MODE` is on) |
+| `/inbox` | Founder drafts inbox: confirm, edit or discard drafts; metric collisions side by side; recent intake runs. Founders of the team only |
+| `/inbox/paste` | Paste notes or a transcript (up to 40,000 characters) to make drafts. Only when `INTAKE_CHAT_MODE` is on |
 | `/log/*` | Founder logging: interviews, experiments, metrics, spend |
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep |
