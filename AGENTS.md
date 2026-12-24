@@ -70,3 +70,4 @@ npm run lint && npm run typecheck && npm test && npm run build
 - **The shadow rubric** (`src/lib/agents/rubric.ts`) is a DRAFT for the committee to approve. Don't change its criteria without James.
 - **Dates** are San Diego time: use the helpers in `src/lib/dates.ts` rather than raw UTC dates.
 - **Mobile:** founders use phones. Check new pages at 390 px wide.
+- **Known risks:** evidence intake was merged without a code review. `docs/known-risks.md` lists what to check before switching any intake source on in production.
