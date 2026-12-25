@@ -1,5 +1,4 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { BenchmarkBar } from "@/components/charts/BenchmarkBar";
 import { Funnel } from "@/components/charts/Funnel";
 import { Pace } from "@/components/charts/Pace";
@@ -11,12 +10,11 @@ import { DecisionBox, type DecisionExperiment } from "./DecisionBox";
 const dollars = (cents: number) =>
   (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 
-/** Props only: no data fetching, no agents. The page and the advisor slot fill it in. */
+/** Props only: no data fetching. */
 export function HomeView({
   snapshot,
   teamName,
   openExperiments,
-  advisorSlot,
   readOnly = false,
   benchmarks,
 }: {
@@ -24,7 +22,6 @@ export function HomeView({
   teamName: string;
   /** Experiments the founder can record a decision about (status shown in the picker). */
   openExperiments: DecisionExperiment[];
-  advisorSlot: ReactNode;
   /** Staff view: no decision box. */
   readOnly?: boolean;
   /** Cohort medians of the other teams. Absent = section hidden. */
@@ -66,13 +63,6 @@ export function HomeView({
           <BenchmarkBar benchmarks={benchmarks} />
         </section>
       )}
-
-      <section>
-        <h2>Advisor notes</h2>
-        {advisorSlot ?? (
-          <p className="muted">Advisor notes will show up here after you log data.</p>
-        )}
-      </section>
 
       {!readOnly && (
         <p>

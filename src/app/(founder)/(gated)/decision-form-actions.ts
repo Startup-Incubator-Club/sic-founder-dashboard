@@ -1,11 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { after } from "next/server";
 import { redirect } from "next/navigation";
 import type { ZodError } from "zod";
-import { llmFromEnv } from "@/lib/agents/llm";
-import { runAdvisors } from "@/lib/agents/runner";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "../team";
 import { recordDecision } from "./decision-actions";
@@ -29,7 +26,6 @@ export async function submitDecision(_prev: FormState, form: FormData): Promise<
       experimentId: text(form, "experimentId"),
       outcome: outcome as "persist",
       reason: text(form, "reason"),
-      adviceFollowed: text(form, "adviceFollowed") as "none_shown",
       nextExperiment:
         outcome === "stop"
           ? undefined
@@ -50,13 +46,6 @@ export async function submitDecision(_prev: FormState, form: FormData): Promise<
     }
     return { ok: false, message: "That did not save. Please try again." };
   }
-  after(async () => {
-    try {
-      await runAdvisors(teamId, "new_data", llmFromEnv());
-    } catch (e) {
-      console.error(`advisor run failed for team ${teamId}:`, e instanceof Error ? e.message : e);
-    }
-  });
   revalidatePath("/");
   return {
     ok: true,

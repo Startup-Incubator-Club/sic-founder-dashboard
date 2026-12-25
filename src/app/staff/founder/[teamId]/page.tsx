@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TierProgress } from "@/components/charts/TierProgress";
-import { AdvisorCards, type AdvisorCardView } from "@/components/home/AdvisorCards";
 import { HomeView } from "@/components/home/HomeView";
 import { AccessLogList } from "@/components/staff/AccessLogList";
 import { EvidenceOrigin } from "@/components/staff/EvidenceOrigin";
@@ -13,7 +12,6 @@ import { checklist } from "@/lib/gates/checklist";
 import { gateDayLabel, laDate } from "@/lib/gates/gateDay";
 import { latestSubmission } from "@/lib/gates/submit";
 import type { Tier } from "@/lib/gates/tiers";
-import { citeLabel, newestBatch } from "@/lib/home/advisorCards";
 import { deriveSnapshot } from "@/lib/home/snapshot";
 import { requireStaffCtx, UUID } from "../../guard";
 
@@ -28,27 +26,13 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
   if (visible.error) throw new Error(`Could not read team: ${visible.error.message}`);
   if (!visible.data) notFound();
 
-  const [data, latest, access, saved, githubWeeks] = await Promise.all([
+  const [data, latest, access, githubWeeks] = await Promise.all([
     getTeamData(ctx, teamId),
     latestSubmission(ctx, teamId),
     teamAccessLog(ctx, teamId),
-    ctx.db
-      .from("advisor_cards")
-      .select("id, batch_id, agent, claim, reasoning, confidence, cites, created_at")
-      .eq("team_id", teamId)
-      .order("created_at", { ascending: false })
-      .limit(50),
     // Only when the founders share them; audited as github_counts (rule 7). Never for reviewers.
     githubWeeksForStaff(ctx, teamId),
   ]);
-  const cards: AdvisorCardView[] = newestBatch(saved.data ?? []).map((c) => ({
-    id: c.id,
-    agent: c.agent,
-    claim: c.claim,
-    reasoning: c.reasoning,
-    confidence: c.confidence,
-    cites: ((c.cites ?? []) as { table: string; id: string }[]).map((x) => citeLabel(x, data)),
-  }));
 
   const next = data.team.tier + 1;
   const list = next <= 5 ? checklist(next as Tier, data) : null;
@@ -64,7 +48,6 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
         snapshot={deriveSnapshot(data)}
         teamName={data.team.name}
         openExperiments={[]}
-        advisorSlot={cards.length > 0 ? <AdvisorCards cards={cards} /> : null}
       />
       {githubWeeks && <GithubWeekly weeks={githubWeeks} audience="staff" />}
       <div>

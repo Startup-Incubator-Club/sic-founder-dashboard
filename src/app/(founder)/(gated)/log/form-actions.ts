@@ -1,11 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { after } from "next/server";
 import { redirect } from "next/navigation";
 import type { ZodError } from "zod";
-import { llmFromEnv } from "@/lib/agents/llm";
-import { runAdvisors } from "@/lib/agents/runner";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "../../team";
 import {
@@ -42,22 +39,6 @@ function fail(e: unknown): FormState {
   return { ok: false, message: "That did not save. Please try again." };
 }
 
-/** After the response is sent, let the advisors look at the new data. Failures never reach the founder. */
-function adviseAfter(teamId: string) {
-  try {
-    after(async () => {
-      // llmFromEnv() throws on a misconfigured deployment; that must only reach the log.
-      try {
-        await runAdvisors(teamId, "new_data", llmFromEnv());
-      } catch (e) {
-        console.error(`advisor run failed for team ${teamId}:`, e instanceof Error ? e.message : e);
-      }
-    });
-  } catch {
-    // Scheduling is best effort: a saved row must never be reported as failed.
-  }
-}
-
 const text = (f: FormData, k: string) => {
   const v = f.get(k);
   return typeof v === "string" ? v : "";
@@ -77,7 +58,6 @@ export async function submitInterview(_prev: FormState, form: FormData): Promise
   } catch (e) {
     return fail(e);
   }
-  adviseAfter(teamId);
   revalidatePath("/log/interviews");
   return { ok: true, message: "Interview saved." };
 }
@@ -94,7 +74,6 @@ export async function submitExperiment(_prev: FormState, form: FormData): Promis
   } catch (e) {
     return fail(e);
   }
-  adviseAfter(teamId);
   revalidatePath("/log/experiments");
   return { ok: true, message: "Experiment saved." };
 }
@@ -110,7 +89,6 @@ export async function submitResult(_prev: FormState, form: FormData): Promise<Fo
   } catch (e) {
     return fail(e);
   }
-  adviseAfter(teamId);
   revalidatePath("/log/experiments");
   // The answered card leaves the list, so the confirmation lives above the list, not in the card.
   redirect(RESULT_RECORDED_URL);
@@ -128,7 +106,6 @@ export async function submitSpend(_prev: FormState, form: FormData): Promise<For
   } catch (e) {
     return fail(e);
   }
-  adviseAfter(teamId);
   revalidatePath("/log/spend");
   return { ok: true, message: "Spend saved." };
 }
@@ -148,7 +125,6 @@ export async function submitMetric(_prev: FormState, form: FormData): Promise<Fo
   } catch (e) {
     return fail(e);
   }
-  adviseAfter(teamId);
   revalidatePath("/log/metrics");
   return { ok: true, message: "Metric saved." };
 }
@@ -174,7 +150,6 @@ export async function submitCsv(_prev: FormState, form: FormData): Promise<FormS
   if (!r.ok) {
     return { ok: false, message: "Nothing was imported. Fix these and try again.", rowErrors: r.errors };
   }
-  adviseAfter(teamId);
   revalidatePath("/log/metrics");
   return { ok: true, message: `Imported ${r.inserted} row${r.inserted === 1 ? "" : "s"}.` };
 }

@@ -44,7 +44,6 @@ function render(data: Partial<TeamData>) {
       submittedAt="2027-02-01T00:00:00Z"
       data={full}
       rubric={[]}
-      advisorCards={[]}
       decision={null}
       voteSlot={null}
       recomputeSlot={null}

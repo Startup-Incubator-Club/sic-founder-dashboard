@@ -9,7 +9,6 @@ export const DecisionInput = z
     experimentId: z.string().min(1, "pick an experiment"),
     outcome: z.enum(["persist", "pivot", "stop"]),
     reason: z.string().trim().min(1, "reason is required"),
-    adviceFollowed: z.enum(["followed", "partly", "ignored", "none_shown"]),
     nextExperiment: ExperimentInput.optional(),
   })
   .superRefine((v, c) => {
@@ -47,7 +46,6 @@ export async function recordDecision(
       experiment_id: v.experimentId,
       outcome: v.outcome,
       reason: v.reason,
-      advice_followed: v.adviceFollowed,
     })
     .select("id")
     .single();

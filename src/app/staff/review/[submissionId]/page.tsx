@@ -5,7 +5,6 @@ import type { TeamData } from "@/lib/data/types";
 import { checklist } from "@/lib/gates/checklist";
 import type { GateResult } from "@/lib/gates/submit";
 import type { Tier } from "@/lib/gates/tiers";
-import { reviewAdvisorCards } from "@/lib/staff/reviewCards";
 import { requireStaffCtx, UUID } from "../../guard";
 import { RecomputeForm, VoteForm } from "./VoteForm";
 
@@ -39,7 +38,6 @@ export default async function ReviewPage({ params }: { params: Promise<{ submiss
     .maybeSingle();
   if (dec.error) throw new Error(`Could not read decision: ${dec.error.message}`);
   // Agent output stays out of the room until the committee has decided (spec anti-goal 1).
-  const advisorCards = await reviewAdvisorCards(ctx, teamId, submittedAt, frozen, dec.data !== null);
   const decision = dec.data
     ? { result: dec.data.result as GateResult, decidedAt: dec.data.decided_at as string }
     : null;
@@ -51,7 +49,6 @@ export default async function ReviewPage({ params }: { params: Promise<{ submiss
       submittedAt={submittedAt}
       data={frozen}
       rubric={checklist(tier, frozen).items}
-      advisorCards={advisorCards}
       decision={decision}
       voteSlot={
         decision ? (
