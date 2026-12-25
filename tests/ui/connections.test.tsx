@@ -49,4 +49,10 @@ describe("/connections page", { timeout: 60_000 }, () => {
     const page = html(await FounderLayout({ children: null }));
     expect(page).toContain('href="/connections"');
   });
+
+  it("the founder nav has no Inbox: drafts are gone", async () => {
+    const page = html(await FounderLayout({ children: null }));
+    expect(page).not.toContain('href="/inbox"');
+    expect(page).not.toMatch(/inbox/i);
+  });
 });

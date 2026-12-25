@@ -113,10 +113,9 @@ export type IntakeRunRow = {
   items_read: number;
   drafts_made: number;
   dropped: number;
-  /** Calls reserved by intake_reserve() before any model call. */
+  /** Legacy model-call counts (0014); always 0 since 0018. */
   sort_reserved: number;
   extract_reserved: number;
-  /** Calls actually made, reported by intake_finish_run(). */
   sort_calls: number;
   extract_calls: number;
   error_code: string | null;

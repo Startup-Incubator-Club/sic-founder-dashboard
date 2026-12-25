@@ -92,7 +92,7 @@ describe("GET /api/github/callback", { timeout: 60_000 }, () => {
       settings: { share_counts_with_staff: true },
     });
     // Neither the user token nor an installation token is stored anywhere.
-    for (const t of ["github_installations", "intake_connections", "intake_runs", "intake_secrets", "intake_webhook_events"]) {
+    for (const t of ["github_installations", "intake_connections", "intake_runs", "intake_webhook_events"]) {
       const { data } = await admin.from(t).select("*");
       expect(JSON.stringify(data)).not.toMatch(/ghu_|ghs_|fakeUserToken|fakeInstallToken/);
     }

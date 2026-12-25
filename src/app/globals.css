@@ -55,7 +55,6 @@ button.secondary { background: #fff; color: #0b57d0; border: 1px solid #0b57d0; 
 .intake h2 { margin-top: 0.25rem; }
 .intake-links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 0; }
 .intake-links a { color: #0b57d0; display: inline-flex; align-items: center; min-height: 44px; }
-.nav .count { display: inline-block; margin-left: 6px; min-width: 22px; padding: 0 6px; border-radius: 11px; background: #0b57d0; color: #fff; font-size: 0.8rem; line-height: 22px; text-align: center; }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; cursor: pointer; }
 .check input { width: 22px; height: 22px; margin: 0; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; background: #e8f0fe; color: #174ea6; font-size: 0.8rem; font-weight: 600; }
