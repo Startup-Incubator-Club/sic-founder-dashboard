@@ -9,12 +9,12 @@ import {
   parseKey,
   reencryptSecret,
   type SecretBinding,
-} from "@/lib/intake/secrets";
+} from "@/lib/secrets";
 
 const keyB64 = randomBytes(32).toString("base64");
 const KEY = parseKey(keyB64);
 const OTHER = parseKey(randomBytes(32).toString("base64"));
-const B: SecretBinding = { teamId: "11111111-1111-1111-1111-111111111111", source: "granola", purpose: "api_key" };
+const B: SecretBinding = { teamId: "11111111-1111-1111-1111-111111111111", source: "deepgram", purpose: "api_key" };
 const PLAIN = "grn_SuperSecretKeyValue123";
 
 function catchErr(fn: () => unknown): SecretsError {
@@ -63,7 +63,7 @@ describe("encryptSecret / decryptSecret", () => {
 
   it.each([
     ["another team", { ...B, teamId: "22222222-2222-2222-2222-222222222222" }],
-    ["another source", { ...B, source: "github" as const }],
+    ["another source", { ...B, source: "other" as unknown as SecretBinding["source"] }],
     ["another purpose", { ...B, purpose: "webhook_secret" }],
   ])("refuses a ciphertext moved to %s (associated data)", (_l, other) => {
     const { ciphertext } = encryptSecret(PLAIN, B, KEY);
@@ -120,12 +120,12 @@ describe("keys", () => {
   });
 
   it("encrypt without an explicit key fails closed when the env key is unset", () => {
-    const saved = process.env.INTAKE_ENCRYPTION_KEY;
-    delete process.env.INTAKE_ENCRYPTION_KEY;
+    const saved = process.env.SECRETS_ENCRYPTION_KEY;
+    delete process.env.SECRETS_ENCRYPTION_KEY;
     try {
       expect(catchErr(() => encryptSecret(PLAIN, B)).code).toBe("missing_key");
     } finally {
-      if (saved !== undefined) process.env.INTAKE_ENCRYPTION_KEY = saved;
+      if (saved !== undefined) process.env.SECRETS_ENCRYPTION_KEY = saved;
     }
   });
 
@@ -138,8 +138,8 @@ describe("keys", () => {
     expect(catchErr(() => parseKey(value)).code).toBe("bad_key");
   });
 
-  it("reads INTAKE_ENCRYPTION_KEY from the environment", () => {
-    const k = keyFromEnv({ INTAKE_ENCRYPTION_KEY: keyB64 } as unknown as NodeJS.ProcessEnv);
+  it("reads SECRETS_ENCRYPTION_KEY from the environment", () => {
+    const k = keyFromEnv({ SECRETS_ENCRYPTION_KEY: keyB64 } as unknown as NodeJS.ProcessEnv);
     expect(k.key.equals(KEY.key)).toBe(true);
     expect(k.id).toBe(KEY.id);
   });
