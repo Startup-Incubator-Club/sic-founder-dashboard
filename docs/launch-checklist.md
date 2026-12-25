@@ -6,7 +6,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 - [ ] Create the Supabase project (Free until Jan 25). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
-- [ ] `npx supabase db push` (applies migrations 0001 to 0019).
+- [ ] `npx supabase db push` (applies migrations 0001 to 0020).
 - [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
@@ -25,9 +25,11 @@ Everything here is run by a person. Nothing in the repo deploys itself.
   - [ ] `KESHIF_BOOKING_RELEASE` = `auto` (default) or `staff` (pending James, open question S2)
   - [ ] `GITHUB_APP_MODE` = unset (off) until James answers design doc Q1 (permissions) and Q8 (who owns the App and its key); then `real` with the GitHub App settings below. Never `fake` on Vercel (it throws)
   - [ ] `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_STATE_SECRET` (32+ random characters), **Production only**, only when GitHub is switched on
+  - [ ] `SECRETS_ENCRYPTION_KEY` = 32 random bytes, base64 (`openssl rand -base64 32`), **Production only**. Keep a copy in the password manager: without it, every team's saved Deepgram key is unreadable and has to be pasted again
+  - [ ] `TRANSCRIBE_MODE=real` once the recording test below passes (unset hides the Record button). Never `fake` on Vercel (it throws)
   - [ ] Do not set `SEED_PASSWORD` in production
 - [ ] Deploy to production.
-- [ ] Vercel schedules: confirm `daily-signals` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ signals, digest }`.
+- [ ] Vercel schedules: confirm `daily-signals` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ signals, digest, audio }` (`audio` is how many stale recordings had their audio deleted).
 - [ ] Vercel schedules: confirm `intake-sweep` (07:00, 13:00 and 19:00 America/Los_Angeles, `GET /api/cron/intake`) is active. With `GITHUB_APP_MODE` off it only prunes old webhook ids and answers `{}`. Together with `daily-signals` that is about 124 scheduled runs a month, far under Hobby's 5,000.
 - [ ] Never run `npm run seed` against production.
 
@@ -53,6 +55,13 @@ Supabase's OAuth 2.1 server is in public beta (free during the beta). If it chan
 - [ ] `GET $SITE_URL/.well-known/oauth-protected-resource` answers with `resource` `$SITE_URL/api/mcp` and `authorization_servers` `["https://<ref>.supabase.co/auth/v1"]`.
 - [ ] Test with a test founder account: add `$SITE_URL/api/mcp` as a custom connector in claude.ai, sign in, approve, and ask for the team overview. Then press Revoke at `/connections` and confirm the next call is refused. Repeat once with a staff account: every tool call must answer "The AI connector is for founders. Staff use the dashboard."
 
+### Recording setup (design doc 2026-12-24, part 4)
+
+- [ ] Every team has its own Deepgram account (free credit) and one founder has saved its key at `/connections`, Transcription. SIC never holds the teams' Deepgram logins.
+- [ ] Real-phone recording test on iOS Safari and on Android Chrome, with a test founder: record a minute at `/record`, tick the consent box, save, and see the transcript appear. Also lock the screen mid-recording and confirm what was recorded before the lock is kept and can be saved.
+- [ ] Confirm the audio is gone after the transcript is saved: Supabase dashboard, Storage, `recordings` bucket, the team's folder is empty.
+- [ ] Decide on Deepgram's Model Improvement Program (James): the hub does not send `mip_opt_out=true`, because Deepgram says opting out can change pricing. The Transcription section tells founders this.
+
 ## B. Before real founders (launch gates)
 
 - [ ] Supabase upgraded to Pro with backups on
@@ -65,7 +74,7 @@ Supabase's OAuth 2.1 server is in public beta (free during the beta). If it chan
 
 ## C. Before real founders log in
 
-- [ ] Real-phone check at 390 px: founder pages, login, consent and `/prep`
+- [ ] Real-phone check at 390 px: founder pages, login, consent, `/prep` and `/record`
 - [ ] Run the manual test script below
 - [ ] Optional: switch the schedule to a private function target with `@vercel/schedules`, after `vercel build` confirms the output path
 
@@ -87,7 +96,8 @@ Supabase's OAuth 2.1 server is in public beta (free during the beta). If it chan
 | `/log/*` | Founder logging: interviews, experiments, metrics, spend |
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep: what you thought, ran, learned and decided, pulled from your latest experiment and decision (no model call) |
-| `/connections` | Founder connections: "Connect your AI" (connector URL, setup steps, connected apps with Revoke), and connect or disconnect GitHub (versioned consent), status and the sync log |
+| `/connections` | Founder connections: "Connect your AI" (connector URL, setup steps, connected apps with Revoke), Transcription (save, replace or remove the team's Deepgram key; never shown back), and connect or disconnect GitHub (versioned consent), status and the sync log |
+| `/record` | Founder recordings: record in the browser (consent tick, 60 minutes at most), transcripts (founders only), Retry, title, link to an interview, delete. The Record button shows only with `TRANSCRIBE_MODE` on and a team Deepgram key (max duration 300 s) |
 | `/oauth/consent` | Where Supabase Auth's OAuth server sends a founder whose AI app asked to connect: Approve or Deny. Founders who accepted `/consent` only; staff see "The AI connector is for founders" |
 | `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |
@@ -95,7 +105,7 @@ Supabase's OAuth 2.1 server is in public beta (free during the beta). If it chan
 | `/api/health` | Health check |
 | `/api/mcp` | The AI connector (MCP over Streamable HTTP). Needs a founder's Supabase OAuth access token; acts as that founder through row-level security; 60 calls a minute per user; 401 with `WWW-Authenticate` otherwise |
 | `/.well-known/oauth-protected-resource` | Connector metadata (RFC 9728): names Supabase Auth as the sign-in server |
-| `/api/cron/daily` | Syncs meeting signals (nudges) and sends the staff meeting digest (at most once per Pacific day). Needs `Authorization: Bearer $CRON_SECRET` |
+| `/api/cron/daily` | Syncs meeting signals (nudges), sends the staff meeting digest (at most once per Pacific day) and deletes recording audio older than 24 hours. Needs `Authorization: Bearer $CRON_SECRET` |
 | `/api/cron/intake` | GitHub sweep, three times a day: prunes webhook ids older than 7 days; with `GITHUB_APP_MODE` on, recomputes each connected team's last 8 weeks of GitHub counts. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
 | `/api/github/callback` | GitHub App install callback: checks the signed state against the session, the founder's team, and GitHub's `/user/installations`, then links the installation and redirects to `/connections?github=<status>`. 404 when `GITHUB_APP_MODE` is off |
 | `/api/webhooks/github` | GitHub App events (`X-Hub-Signature-256` with `GITHUB_APP_WEBHOOK_SECRET`, deduped on `X-GitHub-Delivery`): uninstall, repository changes, merged PRs, closed issues, production deployments. 404 when `GITHUB_APP_MODE` is off; 401 on a bad signature; recounts run after the 200 |

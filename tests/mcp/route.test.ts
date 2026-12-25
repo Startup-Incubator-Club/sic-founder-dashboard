@@ -64,7 +64,7 @@ describe("/api/mcp", { timeout: 60_000 }, () => {
     const f = await createTestUser("founder", { teamId: team });
     const token = await oauthTokenFor(f.id);
     const list = await result(await POST(rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, token)));
-    expect((list.result!.tools as { name: string }[]).length).toBe(21);
+    expect((list.result!.tools as { name: string }[]).length).toBe(25);
     const r = await result(await callTool("get_overview", token));
     const content = r.result!.content as { text: string }[];
     expect(JSON.parse(content[0].text).team).toEqual({ name: "Team A", tier: 1 });

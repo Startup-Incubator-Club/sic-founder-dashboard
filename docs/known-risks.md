@@ -21,6 +21,15 @@ The connector (`/api/mcp`, `src/lib/mcp/`, `/oauth/consent`) and migration 0019 
 8. **Staff connector tokens** are refused by restrictive policies on every table and by a guard in each function granted to clients. A new table or function needs the same treatment; `tests/db/oauth-guard.test.ts` checks the existing ones.
 9. **Supabase's OAuth server is a beta.** Locally, its sign-in metadata answers only at `/auth/v1/.well-known/...`, not at the standard `/.well-known/oauth-authorization-server/auth/v1`; MCP clients fall back to the first. Check the hosted project during setup.
 
+## Recordings (no human review yet)
+
+The recorder, the team keys and the audio cleanup are new code (design doc 2026-12-24, part 4). Check these before setting `TRANSCRIBE_MODE=real`.
+
+10. **Two more paths use `adminClient()`:** the team Deepgram key (`src/lib/transcribe/keys.ts`) and `deleteStaleAudio` in the daily cron. A bug in the key path could hand one team's key to another; `tests/transcribe/keys.test.ts` checks the founder-of-this-team guard.
+11. **Audio and transcripts are other people's speech.** The consent tick is the only proof everyone agreed to be recorded, and California needs everyone's consent. Audio lives in a private bucket under the team's folder, is deleted once transcribed, and the daily cron deletes anything older than 24 hours. If the cron stops, audio stays until it runs again.
+12. **Deepgram sees the audio** under the team's own account, and may use it to improve its models unless the team opts out (pending James; see the launch checklist).
+13. **The phone recorder is new.** Phones stop recording when the screen locks or the browser goes to the background; the recorder keeps what it has, but a founder who walks away mid-interview gets a short recording. It needs the real-phone test on iOS Safari and Android Chrome.
+
 ## Older issues the review turned up
 
 - Consent is checked only in the gated layout, so the older server actions don't re-check it (question 20).

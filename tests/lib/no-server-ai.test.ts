@@ -19,4 +19,9 @@ describe("no AI on the server", () => {
     const offenders = walk("src").filter((f) => /@anthropic-ai\/sdk|["']@\/lib\/agents/.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
   });
+
+  it("the only speech-model call is Deepgram, from src/lib/transcribe/deepgram.ts", () => {
+    const callers = walk("src").filter((f) => /api\.deepgram\.com/.test(readFileSync(f, "utf8")));
+    expect(callers.map((f) => f.replace(/\\/g, "/"))).toEqual(["src/lib/transcribe/deepgram.ts"]);
+  });
 });
