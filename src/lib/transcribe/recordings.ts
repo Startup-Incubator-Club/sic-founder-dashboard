@@ -10,8 +10,9 @@ import { sourceMode } from "@/lib/intake/mode";
 import { adminClient } from "@/lib/supabase/admin";
 import { DeepgramError, FAKE_TRANSCRIPT, transcribeFromUrl } from "./deepgram";
 import { loadTeamKey } from "./keys";
+import { RECORDING_MAX_SECONDS } from "./limits";
 
-export const RECORDING_MAX_SECONDS = 3600;
+export { RECORDING_MAX_SECONDS };
 const BUCKET = "recordings";
 const DOWNLOAD_URL_SECONDS = 600;
 const AUDIO_KEPT_HOURS = 24;
@@ -239,4 +240,11 @@ export async function deleteStaleAudio(now: Date = new Date()): Promise<number> 
     if (u.error) throw new Error(`Could not update old recordings: ${u.error.message}`);
   }
   return rows.length;
+}
+
+/** The team's interviews, newest first, for "link to an interview". */
+export async function interviewChoices(ctx: Ctx, teamId: string): Promise<{ id: string; held_on: string; person: string }[]> {
+  const { data, error } = await ctx.db.from("interviews").select("id, held_on, person").eq("team_id", teamId).order("held_on", { ascending: false }).limit(200);
+  if (error) throw new Error(`Could not read interviews: ${error.message}`);
+  return (data ?? []) as { id: string; held_on: string; person: string }[];
 }

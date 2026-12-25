@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { sendDigest, type DigestResult } from "@/lib/signals/digest";
 import { syncAllTeams, type SyncResult } from "@/lib/signals/sync";
+import { deleteStaleAudio } from "@/lib/transcribe/recordings";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -36,5 +37,14 @@ export async function GET(req: Request): Promise<Response> {
     digest = { error: "digest failed" };
   }
 
-  return Response.json({ signals, digest });
+  // No recording audio is kept past 24 hours (design doc 2026-12-24, part 2).
+  let audio: number | { error: string };
+  try {
+    audio = await deleteStaleAudio();
+  } catch (e) {
+    console.error("cron: audio cleanup failed:", message(e));
+    audio = { error: "audio cleanup failed" };
+  }
+
+  return Response.json({ signals, digest, audio });
 }

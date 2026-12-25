@@ -31,13 +31,14 @@ function FieldError({ state, name }: { state: FormState; name: string }) {
 
 const today = () => pacificToday();
 
-export function InterviewForm() {
+export function InterviewForm({ heldOn, recordingId }: { heldOn?: string; recordingId?: string } = {}) {
   const [state, action, pending] = useActionState<FormState, FormData>(submitInterview, {});
   return (
     <form action={action} className="form" key={state.ok ? "saved" : "editing"}>
+      {recordingId && <input type="hidden" name="recording_id" value={recordingId} />}
       <label>
         Date
-        <input name="held_on" type="date" defaultValue={today()} required />
+        <input name="held_on" type="date" defaultValue={heldOn ?? today()} required />
         <FieldError state={state} name="held_on" />
       </label>
       <label>
