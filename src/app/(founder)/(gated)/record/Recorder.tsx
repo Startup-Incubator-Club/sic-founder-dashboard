@@ -4,16 +4,20 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { RECORDING_BITS_PER_SECOND, RECORDING_MAX_SECONDS } from "@/lib/transcribe/limits";
 import { startUploadAction, transcribeAction } from "./actions";
+import { addChunk, clearPending, loadPending, startPending } from "./pending";
 
 type Phase = "idle" | "recording" | "stopped" | "saving" | "transcribing" | "done";
 type Mime = "audio/mp4" | "audio/webm";
 
+const timeOfDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" });
 const clock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
 /**
  * Records in the browser (MediaRecorder: iOS Safari gives audio/mp4, Chrome audio/webm), holds a
  * screen wake lock, stops at the length cap or when the page is hidden, and keeps what it has.
  * Saving needs the consent tick; the audio goes straight to storage through a signed URL.
+ * Each piece is also kept in this browser (pending.ts) until it is saved or discarded, so leaving
+ * the page or the phone dropping the tab does not lose it: /record offers it again.
  */
 export function Recorder() {
   const router = useRouter();
@@ -23,6 +27,7 @@ export function Recorder() {
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [recoveredAt, setRecoveredAt] = useState<number | null>(null);
 
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -32,6 +37,10 @@ export function Recorder() {
   const seconds = useRef(0);
   const ticker = useRef<ReturnType<typeof setInterval> | null>(null);
   const wakeLock = useRef<{ release: () => Promise<void> } | null>(null);
+  // Browser-store writes run one after another, in the order the pieces arrive.
+  const writes = useRef<Promise<void>>(Promise.resolve());
+  const seq = useRef(0);
+  const unsaved = phase === "recording" || phase === "stopped" || phase === "saving";
 
   function release() {
     if (ticker.current) clearInterval(ticker.current);
@@ -61,8 +70,18 @@ export function Recorder() {
     mime.current = MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "audio/webm";
     const r = new MediaRecorder(s, { mimeType: mime.current, audioBitsPerSecond: RECORDING_BITS_PER_SECOND });
     chunks.current = [];
+    seq.current = 0;
+    setRecoveredAt(null);
+    const meta = { mime: mime.current, seconds: 0, startedAt: Date.now() };
+    writes.current = writes.current.then(() => startPending(meta));
     r.ondataavailable = (e: BlobEvent) => {
-      if (e.data && e.data.size > 0) chunks.current.push(e.data);
+      if (e.data && e.data.size > 0) {
+        chunks.current.push(e.data);
+        const n = seq.current++;
+        const data = e.data;
+        const secs = Math.min(RECORDING_MAX_SECONDS, Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)));
+        writes.current = writes.current.then(() => addChunk(n, data, secs));
+      }
     };
     r.onstop = () => {
       release();
@@ -91,6 +110,45 @@ export function Recorder() {
     }
   }
 
+  // An unsaved recording from an earlier visit (page left, reloaded, or tab dropped by the phone).
+  useEffect(() => {
+    let live = true;
+    loadPending().then((p) => {
+      if (!live || !p || recorder.current) return;
+      chunks.current = p.chunks;
+      mime.current = p.meta.mime;
+      seconds.current = Math.max(1, Math.min(RECORDING_MAX_SECONDS, p.meta.seconds));
+      setElapsed(seconds.current);
+      setBytes(p.chunks.reduce((n, c) => n + c.size, 0));
+      setRecoveredAt(p.meta.startedAt);
+      setPhase("stopped");
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Closing or reloading the tab while a recording is unsaved asks first.
+  useEffect(() => {
+    if (!unsaved) return;
+    const onLeave = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, [unsaved]);
+
+  async function discard() {
+    chunks.current = [];
+    setBytes(0);
+    setRecoveredAt(null);
+    setConsent(false);
+    setPhase("idle");
+    writes.current = writes.current.then(() => clearPending());
+    await writes.current;
+  }
+
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState === "hidden") stop();
@@ -108,7 +166,9 @@ export function Recorder() {
     if (!consent || blob.size === 0) return;
     setPhase("saving");
     setError(null);
-    const started = await startUploadAction({ consent: true, mimeType: mime.current, durationSeconds: Math.max(1, seconds.current) });
+    const started = await startUploadAction({ consent: true, mimeType: mime.current, durationSeconds: Math.max(1, seconds.current) }).catch(
+      () => ({ ok: false as const, message: "Could not reach the server. Check your connection and save again." }),
+    );
     if (!started.ok) {
       setError(started.message);
       setPhase("stopped");
@@ -122,11 +182,14 @@ export function Recorder() {
     }
     chunks.current = [];
     setBytes(0);
+    setRecoveredAt(null);
+    writes.current = writes.current.then(() => clearPending());
     setPhase("transcribing");
     router.refresh();
-    const done = await transcribeAction(started.recordingId);
+    const done = await transcribeAction(started.recordingId).catch(() => null);
     setPhase("done");
-    if (!done.ok) setError(done.message);
+    if (done === null) setError("Saved, but the transcript has not started. Tap Transcribe on it in the list below.");
+    else if (!done.ok) setError(done.message);
     else setNotice(done.row.status === "ready" ? "Transcript ready." : "Saved. The transcript did not work: see the list below.");
     router.refresh();
   }
@@ -145,6 +208,9 @@ export function Recorder() {
       )}
       {(phase === "stopped" || phase === "saving") && (
         <>
+          {recoveredAt !== null && (
+            <p role="status">You have an unsaved recording from {timeOfDay.format(new Date(recoveredAt))}. Save it or discard it.</p>
+          )}
           <p>Recorded {clock(elapsed)}</p>
           <label>
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> Everyone in this
@@ -152,6 +218,9 @@ export function Recorder() {
           </label>
           <button type="button" onClick={save} disabled={!consent || bytes === 0 || phase === "saving"}>
             {phase === "saving" ? "Saving..." : "Save recording"}
+          </button>
+          <button type="button" className="secondary" onClick={discard} disabled={phase === "saving"}>
+            Discard
           </button>
         </>
       )}

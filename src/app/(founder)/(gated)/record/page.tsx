@@ -21,7 +21,8 @@ const minutes = (s: number) => `${Math.max(1, Math.round(s / 60))} min`;
 function statusText(r: RecordingRow): string {
   if (r.status === "ready") return "transcript ready";
   if (r.status === "failed") return `failed: ${RECORDING_ERROR_LABELS[r.error_code ?? "failed"] ?? "transcription failed"}`;
-  return r.status === "transcribing" ? "transcribing…" : "uploading";
+  if (r.status === "transcribing") return r.retryable ? "transcription stopped: try again" : "transcribing…";
+  return r.retryable ? "not transcribed yet" : "uploading";
 }
 
 /** Founders record a conversation; the transcript waits here for them (and their own AI). */
@@ -76,7 +77,7 @@ export default async function RecordPage(props: { searchParams?: Promise<Record<
               </p>
               <div className="row-actions">
                 {r.status === "ready" && <Link href={`/record?read=${r.id}`}>Read transcript</Link>}
-                {r.status === "failed" && r.audio_kept && <RetryButton id={r.id} />}
+                {r.retryable && <RetryButton id={r.id} label={r.status === "uploading" ? "Transcribe" : "Retry"} />}
                 {r.status === "ready" && !r.interview_id && (
                   <form action={startInterviewAction}>
                     <input type="hidden" name="id" value={r.id} />

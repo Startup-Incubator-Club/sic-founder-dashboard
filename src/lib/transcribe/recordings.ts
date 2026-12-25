@@ -16,6 +16,8 @@ export { RECORDING_MAX_SECONDS };
 const BUCKET = "recordings";
 const DOWNLOAD_URL_SECONDS = 600;
 const AUDIO_KEPT_HOURS = 24;
+/** A transcription claimed longer ago than this died mid-way (the function's limit is 300 s). */
+const CLAIM_STALE_MS = 10 * 60 * 1000;
 
 export type RecordingStatus = "uploading" | "transcribing" | "ready" | "failed";
 export type RecordingRow = {
@@ -26,8 +28,10 @@ export type RecordingRow = {
   status: RecordingStatus;
   error_code: string | null;
   interview_id: string | null;
-  /** The audio is still stored, so a failed transcription can be retried. */
+  /** The audio is still stored. */
   audio_kept: boolean;
+  /** Transcription can be started or retried now: the audio is kept and nothing is working on it. */
+  retryable: boolean;
 };
 
 /** A refusal whose message is safe to show as-is. */
@@ -38,13 +42,24 @@ export class RecordingError extends Error {
   }
 }
 
-const COLS = "id, created_at, title, duration_seconds, status, error_code, interview_id, audio_path";
-type Raw = Omit<RecordingRow, "audio_kept"> & { audio_path: string | null; transcript?: string | null };
+const COLS = "id, created_at, title, duration_seconds, status, error_code, interview_id, audio_path, claimed_at";
+type Raw = Omit<RecordingRow, "audio_kept" | "retryable"> & {
+  audio_path: string | null;
+  claimed_at: string | null;
+  transcript?: string | null;
+};
+
+function claimIsStale(claimedAt: string | null, now = Date.now()): boolean {
+  return claimedAt === null || now - Date.parse(claimedAt) > CLAIM_STALE_MS;
+}
 
 function toRow(raw: Raw): RecordingRow {
-  const { audio_path, ...rest } = raw;
+  const { audio_path, claimed_at, ...rest } = raw;
   delete rest.transcript;
-  return { ...rest, audio_kept: audio_path !== null };
+  const kept = audio_path !== null;
+  const retryable =
+    kept && (rest.status === "failed" || rest.status === "uploading" || (rest.status === "transcribing" && claimIsStale(claimed_at)));
+  return { ...rest, audio_kept: kept, retryable };
 }
 
 export const StartUploadInput = z.object({
@@ -118,25 +133,32 @@ export async function transcribeRecording(
   if (rec.status === "ready") return toRow(rec);
   if (!rec.audio_path) throw new RecordingError("The audio for this recording is gone. Record it again.");
 
-  const apiKey = await loadTeamKey(teamId);
-  if (!apiKey) return toRow(await setFields(ctx, rec.id, { status: "failed", error_code: "no_key" }));
-
-  // Claim it, so a double-clicked Retry does not pay Deepgram twice.
+  // Claim it, so a double-clicked Retry does not pay Deepgram twice. A claim older than
+  // CLAIM_STALE_MS belongs to a call that died, so it can be taken over.
+  const now = new Date();
+  const staleBefore = new Date(now.getTime() - CLAIM_STALE_MS).toISOString();
   const claim = await ctx.db
     .from("recordings")
-    .update({ status: "transcribing", error_code: null })
+    .update({ status: "transcribing", error_code: null, claimed_at: now.toISOString() })
     .eq("id", rec.id)
-    .in("status", ["uploading", "failed"])
+    .or(`status.in.(uploading,failed),and(status.eq.transcribing,claimed_at.is.null),and(status.eq.transcribing,claimed_at.lt."${staleBefore}")`)
     .select("id");
   if (claim.error) throw new Error(`Could not update the recording: ${claim.error.message}`);
   if (!claim.data?.length) return toRow(await readRaw(ctx, teamId, rec.id));
 
+  // From here every outcome is saved on the row: ready, or failed with a reason and the audio kept.
   try {
+    const apiKey = await loadTeamKey(teamId);
+    if (!apiKey) return toRow(await setFields(ctx, rec.id, { status: "failed", error_code: "no_key" }));
     let result: { transcript: string; durationSeconds: number };
     if (mode === "fake") {
       result = { transcript: FAKE_TRANSCRIPT, durationSeconds: 0 };
     } else {
       const url = await ctx.db.storage.from(BUCKET).createSignedUrl(rec.audio_path, DOWNLOAD_URL_SECONDS);
+      if (url.error && /not.?found/i.test(url.error.message)) {
+        // The upload never finished: nothing to retry.
+        return toRow(await setFields(ctx, rec.id, { status: "failed", error_code: "no_audio", audio_path: null }));
+      }
       if (url.error || !url.data) throw new DeepgramError("failed", "Could not read the audio. Try again.");
       result = await (opts.transcribe ?? transcribeFromUrl)(apiKey, url.data.signedUrl);
     }
@@ -226,8 +248,12 @@ export async function deleteStaleAudio(now: Date = new Date()): Promise<number> 
     .limit(1000);
   if (error) throw new Error(`Could not read old recordings: ${error.message}`);
   const rows = (data ?? []) as { id: string; audio_path: string; status: RecordingStatus }[];
-  if (rows.length === 0) return 0;
-  const removed = await admin.storage.from(BUCKET).remove(rows.map((r) => r.audio_path));
+  // Also any audio file over 24 hours old by its own upload time, with or without a recording.
+  const objects = await admin.rpc("stale_recording_objects", { p_before: cutoff });
+  if (objects.error) throw new Error(`Could not list old audio: ${objects.error.message}`);
+  const paths = [...new Set([...rows.map((r) => r.audio_path), ...((objects.data ?? []) as string[])])];
+  if (paths.length === 0) return 0;
+  const removed = await admin.storage.from(BUCKET).remove(paths);
   if (removed.error) throw new Error(`Could not delete old audio: ${removed.error.message}`);
   const ready = rows.filter((r) => r.status === "ready").map((r) => r.id);
   const notReady = rows.filter((r) => r.status !== "ready").map((r) => r.id);
@@ -239,7 +265,7 @@ export async function deleteStaleAudio(now: Date = new Date()): Promise<number> 
     const u = await admin.from("recordings").update({ audio_path: null, status: "failed", error_code: "failed" }).in("id", notReady);
     if (u.error) throw new Error(`Could not update old recordings: ${u.error.message}`);
   }
-  return rows.length;
+  return paths.length;
 }
 
 /** The team's interviews, newest first, for "link to an interview". */

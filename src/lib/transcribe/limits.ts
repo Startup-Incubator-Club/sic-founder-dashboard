@@ -13,4 +13,5 @@ export const RECORDING_ERROR_LABELS: Record<string, string> = {
   timeout: "Deepgram took too long",
   failed: "transcription failed",
   no_key: "no Deepgram key saved",
+  no_audio: "the audio never finished uploading",
 };

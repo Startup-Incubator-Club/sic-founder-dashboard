@@ -58,7 +58,7 @@ Supabase's OAuth 2.1 server is in public beta (free during the beta). If it chan
 ### Recording setup (design doc 2026-12-24, part 4)
 
 - [ ] Every team has its own Deepgram account (free credit) and one founder has saved its key at `/connections`, Transcription. SIC never holds the teams' Deepgram logins.
-- [ ] Real-phone recording test on iOS Safari and on Android Chrome, with a test founder: record a minute at `/record`, tick the consent box, save, and see the transcript appear. Also lock the screen mid-recording and confirm what was recorded before the lock is kept and can be saved.
+- [ ] Real-phone recording test on iOS Safari and on Android Chrome, with a test founder: record a minute at `/record`, tick the consent box, save, and see the transcript appear. Also lock the screen mid-recording and confirm what was recorded before the lock is kept and can be saved; and leave `/record` mid-recording through the nav, come back, and confirm the unsaved recording is offered.
 - [ ] Confirm the audio is gone after the transcript is saved: Supabase dashboard, Storage, `recordings` bucket, the team's folder is empty.
 - [ ] Decide on Deepgram's Model Improvement Program (James): the hub does not send `mip_opt_out=true`, because Deepgram says opting out can change pricing. The Transcription section tells founders this.
 

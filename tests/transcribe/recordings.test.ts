@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ctxFromClient, type Ctx } from "@/lib/data/ctx";
 import { NotFoundError } from "@/lib/evidence/edit";
@@ -176,5 +176,66 @@ describe("recordings", { timeout: 60_000 }, () => {
     expect(await audioExists(paths.old)).toBe(false);
     expect(await audioExists(paths.ready)).toBe(false);
     expect(await audioExists(paths.fresh)).toBe(true);
+  });
+
+  it("a key that cannot be decrypted marks the recording failed, keeps the audio and offers Retry", async () => {
+    const id = await recorded();
+    vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await transcribeRecording(ctxA, teamA, id)).toMatchObject({ status: "failed", error_code: "failed", audio_kept: true, retryable: true });
+  });
+
+  it("an uploading recording whose transcribe call never arrived can be transcribed from the list", async () => {
+    const id = await recorded();
+    expect(await listRecordings(ctxA, teamA)).toEqual([expect.objectContaining({ id, status: "uploading", retryable: true })]);
+    expect(await transcribeRecording(ctxA, teamA, id)).toMatchObject({ status: "ready", retryable: false });
+  });
+
+  it("a recording stuck in transcribing for over 10 minutes can be claimed again; a fresh claim cannot", async () => {
+    const stuck = await recorded();
+    const busy = await recorded();
+    const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    await admin.from("recordings").update({ status: "transcribing", claimed_at: ago(11) }).eq("id", stuck);
+    await admin.from("recordings").update({ status: "transcribing", claimed_at: ago(1) }).eq("id", busy);
+    const list = await listRecordings(ctxA, teamA);
+    expect(list.find((r) => r.id === stuck)).toMatchObject({ retryable: true });
+    expect(list.find((r) => r.id === busy)).toMatchObject({ retryable: false });
+    expect(await transcribeRecording(ctxA, teamA, stuck)).toMatchObject({ status: "ready" });
+    expect(await transcribeRecording(ctxA, teamA, busy)).toMatchObject({ status: "transcribing" });
+  });
+
+  it("audio that never finished uploading marks the recording failed with no_audio, without Retry", async () => {
+    vi.stubEnv("TRANSCRIBE_MODE", "real");
+    const { recordingId } = await startUpload(ctxA, teamA, input);
+    const transcribe = vi.fn();
+    expect(await transcribeRecording(ctxA, teamA, recordingId, { transcribe })).toMatchObject({
+      status: "failed",
+      error_code: "no_audio",
+      audio_kept: false,
+      retryable: false,
+    });
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+
+  it("deleteStaleAudio also removes audio with no recording once it is over 24 hours old", async () => {
+    const orphan = `${teamA}/${randomUUID()}.webm`;
+    expect((await admin.storage.from("recordings").upload(orphan, new Blob([new Uint8Array([1])], { type: "audio/webm" }), { contentType: "audio/webm" })).error).toBeNull();
+    expect(await deleteStaleAudio()).toBe(0);
+    expect(await audioExists(orphan)).toBe(true);
+    expect(await deleteStaleAudio(new Date(Date.now() + 25 * 3600 * 1000))).toBe(1);
+    expect(await audioExists(orphan)).toBe(false);
+  });
+
+  // Storage checks a signed upload URL when it is made, not when it is used, so the URL (valid
+  // 2 hours) can still put a file back after the transcript is saved. The cleanup removes it.
+  it("audio put back through an old upload URL is removed by the daily cleanup", async () => {
+    const { recordingId, uploadUrl } = await startUpload(ctxA, teamA, input);
+    await uploadTo(uploadUrl);
+    const path = (await row(recordingId)).audio_path;
+    await transcribeRecording(ctxA, teamA, recordingId);
+    await uploadTo(uploadUrl).catch(() => {});
+    await deleteStaleAudio(new Date(Date.now() + 25 * 3600 * 1000));
+    expect(await audioExists(path)).toBe(false);
+    expect(await row(recordingId)).toMatchObject({ status: "ready", audio_path: null });
   });
 });

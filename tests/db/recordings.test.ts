@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadTeamData } from "@/lib/data/teamData";
@@ -28,6 +29,16 @@ async function recordingIn(teamId: string, by: string, extra: Record<string, unk
 }
 
 const audio = () => new Blob([new Uint8Array([1, 2, 3])], { type: "audio/webm" });
+const row = async (id: string) => (await admin.from("recordings").select("*").eq("id", id).single()).data!;
+
+/** A recording waiting for its audio, as startUpload makes it. Returns its id and path. */
+async function pendingRow(db = dbA, teamId = teamA, by = founderA.id, extra: Record<string, unknown> = {}) {
+  const id = randomUUID();
+  const path = `${teamId}/${id}.webm`;
+  const r = await db.from("recordings").insert(recording(teamId, by, { id, audio_path: path, ...extra }));
+  if (r.error) throw new Error(r.error.message);
+  return { id, path };
+}
 
 beforeEach(async () => {
   await resetDb();
@@ -112,8 +123,55 @@ describe("recordings", { timeout: 60_000 }, () => {
     expect((await (await asUser(s.id)).rpc("team_has_transcribe_key", { p_team: teamA })).data).toBe(false);
   });
 
+  it("audio_path can only be the row's own path in its own team's folder", async () => {
+    const id = randomUUID();
+    for (const bad of [`${teamB}/${id}.webm`, `${teamA}/${randomUUID()}.webm`, `${teamA}/${id}.mp4`, `${teamA}/x/${id}.webm`]) {
+      const r = await dbA.from("recordings").insert(recording(teamA, founderA.id, { id, audio_path: bad }));
+      expect(r.error?.code, bad).toBe("23514");
+    }
+    expect((await dbA.from("recordings").insert(recording(teamA, founderA.id, { id, audio_path: `${teamA}/${id}.webm` }))).error).toBeNull();
+  });
+
+  it("a client can clear audio_path but never point it anywhere else", async () => {
+    const { id, path } = await pendingRow();
+    expect((await dbA.from("recordings").update({ audio_path: `${teamB}/${id}.webm` }).eq("id", id)).error?.code).toBe(PERMISSION_DENIED);
+    expect((await dbA.from("recordings").update({ audio_path: null }).eq("id", id).select("id")).data).toHaveLength(1);
+    expect((await dbA.from("recordings").update({ audio_path: path }).eq("id", id)).error?.code).toBe(PERMISSION_DENIED);
+    expect((await row(id)).audio_path).toBeNull();
+  });
+
+  it("a client cannot set or move created_at or consent_at", async () => {
+    const old = "2020-01-01T00:00:00Z";
+    const ins = await dbA.from("recordings").insert(recording(teamA, founderA.id, { created_at: old, consent_at: old })).select("id").single();
+    expect(ins.error).toBeNull();
+    const saved = await row(ins.data!.id);
+    expect(Date.now() - Date.parse(saved.created_at)).toBeLessThan(60_000);
+    expect(Date.now() - Date.parse(saved.consent_at)).toBeLessThan(60_000);
+    await dbA.from("recordings").update({ created_at: "2099-01-01T00:00:00Z", title: "t" }).eq("id", ins.data!.id);
+    expect((await row(ins.data!.id)).created_at).toBe(saved.created_at);
+  });
+
+  it("id, team, author, consent time and audio type are fixed once saved", async () => {
+    // Founder A on both teams, so only the lock (not RLS) can refuse the team move.
+    expect((await admin.from("team_members").insert({ team_id: teamB, user_id: founderA.id })).error).toBeNull();
+    const id = (await dbA.from("recordings").insert(recording(teamA, founderA.id)).select("id").single()).data!.id as string;
+    for (const change of [{ id: randomUUID() }, { team_id: teamB }, { created_by: founderB.id }, { consent_at: new Date(0).toISOString() }, { mime_type: "audio/mp4" }]) {
+      const r = await dbA.from("recordings").update(change).eq("id", id);
+      expect(r.error?.code, JSON.stringify(change)).toBe(PERMISSION_DENIED);
+    }
+  });
+
+  it("audio uploads only to a path one of the team's recordings is waiting on", async () => {
+    const noRow = await dbA.storage.from("recordings").upload(`${teamA}/${randomUUID()}.webm`, audio(), { contentType: "audio/webm" });
+    expect(noRow.error).not.toBeNull();
+    const waiting = await pendingRow();
+    expect((await dbA.storage.from("recordings").upload(waiting.path, audio(), { contentType: "audio/webm" })).error).toBeNull();
+    const done = await pendingRow(dbA, teamA, founderA.id, { status: "ready" });
+    expect((await dbA.storage.from("recordings").upload(done.path, audio(), { contentType: "audio/webm" })).error).not.toBeNull();
+  });
+
   it("a founder uploads audio only into their own team's folder, and only audio", async () => {
-    const own = await dbA.storage.from("recordings").upload(`${teamA}/a.webm`, audio(), { contentType: "audio/webm" });
+    const own = await dbA.storage.from("recordings").upload((await pendingRow()).path, audio(), { contentType: "audio/webm" });
     expect(own.error).toBeNull();
     const other = await dbA.storage.from("recordings").upload(`${teamB}/x.webm`, audio(), { contentType: "audio/webm" });
     expect(other.error).not.toBeNull();
@@ -124,15 +182,16 @@ describe("recordings", { timeout: 60_000 }, () => {
   });
 
   it("nobody else can read or delete a team's audio", async () => {
-    await dbA.storage.from("recordings").upload(`${teamA}/a.webm`, audio(), { contentType: "audio/webm" });
-    expect((await dbA.storage.from("recordings").createSignedUrl(`${teamA}/a.webm`, 60)).error).toBeNull();
+    const { path } = await pendingRow();
+    expect((await dbA.storage.from("recordings").upload(path, audio(), { contentType: "audio/webm" })).error).toBeNull();
+    expect((await dbA.storage.from("recordings").createSignedUrl(path, 60)).error).toBeNull();
     const s = await createTestUser("staff");
     for (const db of [dbB, await asUser(s.id)]) {
-      expect((await db.storage.from("recordings").createSignedUrl(`${teamA}/a.webm`, 60)).error).not.toBeNull();
-      await db.storage.from("recordings").remove([`${teamA}/a.webm`]);
+      expect((await db.storage.from("recordings").createSignedUrl(path, 60)).error).not.toBeNull();
+      await db.storage.from("recordings").remove([path]);
     }
-    expect((await dbA.storage.from("recordings").download(`${teamA}/a.webm`)).error).toBeNull();
-    expect((await dbA.storage.from("recordings").remove([`${teamA}/a.webm`])).data).toHaveLength(1);
+    expect((await dbA.storage.from("recordings").download(path)).error).toBeNull();
+    expect((await dbA.storage.from("recordings").remove([path])).data).toHaveLength(1);
   });
 
   it("gate snapshots carry no recordings (the snapshot is loadTeamData's output)", async () => {

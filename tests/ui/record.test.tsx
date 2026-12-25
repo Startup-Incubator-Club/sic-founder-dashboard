@@ -18,6 +18,28 @@ vi.mock("@/app/(founder)/(gated)/record/actions", () => ({
   deleteAction: vi.fn(),
   startInterviewAction: vi.fn(),
 }));
+// An in-memory stand-in for the browser store (IndexedDB) the recorder keeps audio in.
+const store = vi.hoisted(() => ({
+  meta: null as null | { mime: "audio/mp4" | "audio/webm"; seconds: number; startedAt: number },
+  chunks: new Map<number, Blob>(),
+}));
+vi.mock("@/app/(founder)/(gated)/record/pending", () => ({
+  startPending: vi.fn(async (meta: typeof store.meta) => {
+    store.meta = meta;
+    store.chunks.clear();
+  }),
+  addChunk: vi.fn(async (seq: number, blob: Blob, seconds: number) => {
+    store.chunks.set(seq, blob);
+    if (store.meta) store.meta.seconds = seconds;
+  }),
+  loadPending: vi.fn(async () =>
+    store.meta && store.chunks.size ? { meta: store.meta, chunks: [...store.chunks.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]) } : null,
+  ),
+  clearPending: vi.fn(async () => {
+    store.meta = null;
+    store.chunks.clear();
+  }),
+}));
 const refresh = vi.fn();
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
@@ -70,12 +92,15 @@ const row = (over: Partial<RecordingRow>): RecordingRow => ({
   error_code: null,
   interview_id: null,
   audio_kept: false,
+  retryable: false,
   ...over,
 });
 const page = async (searchParams: Record<string, string> = {}) =>
   render((await RecordPage({ searchParams: Promise.resolve(searchParams) })) as ReactElement);
 
 beforeEach(() => {
+  store.meta = null;
+  store.chunks.clear();
   vi.stubEnv("TRANSCRIBE_MODE", "fake");
   vi.stubGlobal("MediaRecorder", FakeRecorder);
   Object.defineProperty(navigator, "mediaDevices", {
@@ -124,14 +149,21 @@ describe("/record page", () => {
     expect(screen.queryByRole("button", { name: /record/i })).toBeNull();
   });
 
-  it("shows Retry on a failed recording while its audio is kept, with the reason", async () => {
+  it("shows Retry on a retryable failed recording, with the reason", async () => {
     vi.mocked(listRecordings).mockResolvedValue([
-      row({ id: "a", status: "failed", error_code: "bad_key", audio_kept: true }),
+      row({ id: "a", status: "failed", error_code: "bad_key", audio_kept: true, retryable: true }),
       row({ id: "b", status: "failed", error_code: "timeout", audio_kept: false }),
     ]);
     await page();
     expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
     expect(screen.getByText(/Deepgram key rejected/)).toBeTruthy();
+  });
+
+  it("shows Transcribe on an uploading recording that can still be transcribed", async () => {
+    vi.mocked(listRecordings).mockResolvedValue([row({ id: "a", status: "uploading", audio_kept: true, retryable: true })]);
+    await page();
+    expect(screen.getByRole("button", { name: "Transcribe" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("offers to start an interview from a ready, unlinked recording", async () => {
@@ -205,6 +237,86 @@ describe("Recorder", () => {
     expect(screen.queryByRole("button", { name: "■ Stop" })).toBeNull();
     expect(screen.getByRole("button", { name: "Save recording" })).toBeTruthy();
     expect(screen.getByText(/60:00/)).toBeTruthy();
+  });
+
+  it("keeps each piece of audio in the browser as it is recorded", async () => {
+    vi.useFakeTimers();
+    render(<Recorder />);
+    await click("● Record");
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(store.meta).toMatchObject({ mime: "audio/webm", seconds: expect.any(Number) });
+    expect(store.chunks.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it("offers an unsaved recording again when the page opens, and saving it clears it", async () => {
+    store.meta = { mime: "audio/webm", seconds: 95, startedAt: Date.parse("2026-12-24T22:10:00Z") };
+    store.chunks.set(0, new Blob([new Uint8Array(7)], { type: "audio/webm" }));
+    store.chunks.set(1, new Blob([new Uint8Array(5)], { type: "audio/webm" }));
+    await act(async () => {
+      render(<Recorder />);
+    });
+    expect(screen.getByText(/unsaved recording/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: /agreed to be recorded/ }));
+    await click("Save recording");
+    expect(startUploadAction).toHaveBeenCalledWith({ consent: true, mimeType: "audio/webm", durationSeconds: 95 });
+    const [, init] = vi.mocked(fetch).mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.body as Blob).size).toBe(12);
+    expect(store.meta).toBeNull();
+  });
+
+  it("Discard drops an unsaved recording", async () => {
+    store.meta = { mime: "audio/webm", seconds: 30, startedAt: Date.now() };
+    store.chunks.set(0, new Blob([new Uint8Array(7)], { type: "audio/webm" }));
+    await act(async () => {
+      render(<Recorder />);
+    });
+    await click("Discard");
+    expect(store.meta).toBeNull();
+    expect(screen.getByRole("button", { name: "● Record" })).toBeTruthy();
+  });
+
+  it("warns before the page closes while a recording is unsaved", async () => {
+    render(<Recorder />);
+    const quiet = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(quiet);
+    expect(quiet.defaultPrevented).toBe(false);
+    await click("● Record");
+    const leave = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+  });
+
+  it("the browser store fails quietly where IndexedDB is missing", async () => {
+    const real = await vi.importActual<typeof import("@/app/(founder)/(gated)/record/pending")>("@/app/(founder)/(gated)/record/pending");
+    expect("indexedDB" in globalThis).toBe(false);
+    await expect(real.startPending({ mime: "audio/webm", seconds: 0, startedAt: 1 })).resolves.toBeUndefined();
+    await expect(real.addChunk(0, new Blob(["x"]), 1)).resolves.toBeUndefined();
+    await expect(real.loadPending()).resolves.toBeNull();
+    await expect(real.clearPending()).resolves.toBeUndefined();
+  });
+
+  it("says the recording is saved when transcription cannot be started, instead of waiting forever", async () => {
+    vi.mocked(transcribeAction).mockRejectedValue(new TypeError("Failed to fetch"));
+    render(<Recorder />);
+    await click("● Record");
+    await click("■ Stop");
+    fireEvent.click(screen.getByRole("checkbox", { name: /agreed to be recorded/ }));
+    await click("Save recording");
+    expect(screen.queryByText(/Transcribing…/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/saved.*Transcribe/i);
+  });
+
+  it("says so when the server cannot be reached, and keeps the recording", async () => {
+    vi.mocked(startUploadAction).mockRejectedValue(new TypeError("Failed to fetch"));
+    render(<Recorder />);
+    await click("● Record");
+    await click("■ Stop");
+    fireEvent.click(screen.getByRole("checkbox", { name: /agreed to be recorded/ }));
+    await click("Save recording");
+    expect(screen.getByRole("alert").textContent).toMatch(/connection/i);
+    expect(screen.getByRole("button", { name: "Save recording" })).toBeTruthy();
   });
 
   it("says so when the save fails, and keeps the recording to try again", async () => {

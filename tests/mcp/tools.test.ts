@@ -176,8 +176,15 @@ describe("MCP tools", { timeout: 60_000 }, () => {
     expect(missing.content[0].text).toMatch(/person/);
   });
 
-  it("a database check becomes a readable isError result", async () => {
+  it("over-long text is refused in words before it reaches the database", async () => {
     const r = await call("create_interview", { held_on: "2026-03-02", person: "Sam", notes: "x".repeat(50_001) });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe("notes is too long (50,000 characters at most)");
+  });
+
+  it("a database check the form does not repeat still becomes a readable isError result", async () => {
+    // Metric names have no form cap; the database's 50,000-character check catches them.
+    const r = await call("add_metric_points", { points: [{ metric: "m".repeat(50_001), stage: "use", value: 1, period_start: "2026-03-02" }] });
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toBe("That text is too long (50,000 characters at most).");
   });
