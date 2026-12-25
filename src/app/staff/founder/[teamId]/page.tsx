@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import { TierProgress } from "@/components/charts/TierProgress";
 import { HomeView } from "@/components/home/HomeView";
 import { AccessLogList } from "@/components/staff/AccessLogList";
-import { EvidenceOrigin } from "@/components/staff/EvidenceOrigin";
 import { GithubWeekly } from "@/components/github/GithubWeekly";
 import { teamAccessLog } from "@/lib/data/accessLog";
 import { githubWeeksForStaff } from "@/lib/data/github";
@@ -61,10 +60,6 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
           )}
         </section>
 
-        <section>
-          <h2>Where the evidence came from</h2>
-          <EvidenceOrigin data={data} />
-        </section>
 
         <section>
           <h2>Latest gate submission</h2>

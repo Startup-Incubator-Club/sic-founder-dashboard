@@ -7,7 +7,6 @@ import type { ChecklistItem } from "@/lib/gates/checklist";
 import { laDate } from "@/lib/gates/gateDay";
 import { STANDING_QUESTIONS } from "@/lib/gates/questions";
 import { deriveSnapshot } from "@/lib/home/snapshot";
-import { EvidenceOrigin } from "./EvidenceOrigin";
 import { SpendTable } from "./SpendTable";
 
 /** Props only. `data` is the frozen snapshot, never live data. */
@@ -74,8 +73,6 @@ export function ReviewView({
             <p><strong>{snap.experimentsRun}</strong></p>
           </div>
         </div>
-        <h3>Where the evidence came from</h3>
-        <EvidenceOrigin data={data} />
         <h3>Funnel, latest period</h3>
         <Funnel data={snap.funnel} />
         <h3>Interview pace</h3>

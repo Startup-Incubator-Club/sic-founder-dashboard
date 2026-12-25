@@ -10,10 +10,8 @@ import { GATE_DAYS } from "@/lib/gates/tiers";
 import { computeSignals } from "@/lib/signals/compute";
 import { homeNotice } from "@/lib/signals/labels";
 import { activeNudges, meetingRequestedAt, mergeLive, openSubmissionTeams } from "@/lib/signals/nudges";
-import { chatModeOrOff } from "@/lib/intake/chatMode";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "../team";
-import { ChatBox } from "./ChatBox";
 
 export const dynamic = "force-dynamic";
 
@@ -55,16 +53,14 @@ export default async function HomePage() {
         .map((e) => ({ id: e.id, hypothesis: e.hypothesis, status: e.status }))}
     />
   );
-  // The chat box is hidden unless INTAKE_CHAT_MODE is on.
-  const chat = chatModeOrOff() !== "off" ? <ChatBox /> : null;
   // GitHub weekly numbers, only while GitHub is connected. Optional: a failure must not take home down.
   const githubWeeks = await githubWeeksForFounder(ctx, teamId, now).catch((e) => {
     console.error("github counts failed:", e instanceof Error ? e.message : e);
     return null;
   });
   const github = githubWeeks ? <GithubWeekly weeks={githubWeeks} audience="founder" /> : null;
-  if (signals.length === 0 && !chat && !github) return home;
-  // HomeView is shared with the staff founder page, so the notice and the chat box sit outside it.
+  if (signals.length === 0 && !github) return home;
+  // HomeView is shared with the staff founder page, so the notice sits outside it.
   return (
     <>
       {signals.length > 0 && (
@@ -72,7 +68,6 @@ export default async function HomePage() {
           <Link href="/gate">{homeNotice(signals)}</Link>
         </p>
       )}
-      {chat}
       {github}
       {home}
     </>

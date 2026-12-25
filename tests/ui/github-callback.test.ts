@@ -11,7 +11,7 @@ import { GITHUB_CONSENT_VERSION } from "@/lib/intake/github/consent";
 import { FakeGithub, setFakeGithub } from "@/lib/intake/github/fromEnv";
 import { getCtx } from "@/lib/supabase/server";
 import { adminClient, createTestUser, resetDb } from "../db/helpers";
-import { makeTeam, type TeamSetup } from "../intake/granolaFixtures";
+import { makeTeam, type TeamSetup } from "../intake/teamFixtures";
 import { STATE_SECRET, countsOf, installation, installationsOf, stubGithubEnv } from "../intake/githubFixtures";
 
 const admin = adminClient();

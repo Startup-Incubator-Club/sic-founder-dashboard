@@ -7,7 +7,7 @@ vi.mock("next/server", () => ({ after: (fn: () => Promise<void>) => pending.push
 import { POST } from "@/app/api/webhooks/github/route";
 import { FakeGithub, setFakeGithub } from "@/lib/intake/github/fromEnv";
 import { adminClient, resetDb } from "../db/helpers";
-import { makeTeam, type TeamSetup } from "../intake/granolaFixtures";
+import { makeTeam, type TeamSetup } from "../intake/teamFixtures";
 import { WEBHOOK_SECRET, connectGithubTo, countsOf, installation, installationsOf, stubGithubEnv } from "../intake/githubFixtures";
 
 const admin = adminClient();

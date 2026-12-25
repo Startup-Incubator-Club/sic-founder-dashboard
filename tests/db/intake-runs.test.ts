@@ -1,7 +1,5 @@
 import { createClient, type PostgrestError } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it } from "vitest";
-import { ctxFromClient } from "@/lib/data/ctx";
-import { finishRun, listRuns, logSkipped, reserveRun, usageToday } from "@/lib/intake/drafts";
 import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
 
 // Migration 0014: intake_runs (the sync log, D10) and intake_usage_today (the cap counter).
@@ -161,30 +159,5 @@ describe("intake sync log (0014)", { timeout: 60_000 }, () => {
   it("another team's founder cannot read our usage", async () => {
     const c = await asUser(founderB);
     expectCode((await c.rpc("intake_usage_today", { p_team: teamA })).error, PERMISSION_DENIED);
-  });
-
-  it("drafts.ts reserveRun, finishRun, logSkipped, listRuns and usageToday work through ctx.db", async () => {
-    const ctx = await ctxFromClient(await asUser(founderA));
-    const r = await reserveRun(ctx, "chat", { extract: 1 });
-    if (!r.ok) throw new Error("reservation refused");
-    expect(await finishRun(ctx, r.runId, { status: "ok", itemsRead: 1, extractCalls: 1, draftsMade: 2 })).toEqual({ ok: true });
-    expect(await finishRun(ctx, r.runId, { status: "ok" })).toEqual({ ok: false, error: { code: "already_resolved" } });
-    expect(await logSkipped(ctx, "paste", "too_long")).toEqual({ ok: true });
-    const s = await reserveRun(ctx, "chat", {});
-    if (!s.ok) throw new Error("reservation refused");
-    const bad = await finishRun(ctx, s.runId, { status: "error", errorCode: "Not A Code" });
-    expect(bad).toEqual({ ok: false, error: expect.objectContaining({ code: "invalid" }) });
-    const runs = await listRuns(ctx);
-    expect(runs.map((x) => x.team_id).every((t) => t === teamA)).toBe(true);
-    expect(runs).toHaveLength(4);
-    expect(runs.find((x) => x.id === r.runId)).toMatchObject({ status: "ok", extract_reserved: 1, extract_calls: 1, drafts_made: 2 });
-    expect(runs.find((x) => x.error_code === "too_long")).toMatchObject({ status: "skipped", extract_reserved: 0 });
-    // Skipped and still-open zero-call runs use no allowance.
-    expect(await usageToday(ctx)).toEqual({ sortCalls: 1, extractCalls: 2, chatSubmissions: 1 });
-
-    const staff = await createTestUser("staff");
-    const staffCtx = await ctxFromClient(await asUser(staff.id));
-    expect(await reserveRun(staffCtx, "chat", { extract: 1 })).toEqual({ ok: false, error: { code: "forbidden" } });
-    expect(await finishRun(staffCtx, r.runId, { status: "ok" })).toEqual({ ok: false, error: { code: "forbidden" } });
   });
 });

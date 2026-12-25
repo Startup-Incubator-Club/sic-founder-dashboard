@@ -10,7 +10,7 @@ import { githubLastActiveOn } from "@/lib/data/github";
 import { GITHUB_CONSENT_VERSION } from "@/lib/intake/github/consent";
 import { syncAllTeams } from "@/lib/signals/sync";
 import { adminClient, resetDb } from "../db/helpers";
-import { makeTeam, type TeamSetup } from "../intake/granolaFixtures";
+import { makeTeam, type TeamSetup } from "../intake/teamFixtures";
 
 // The daily cron (signals/sync.ts, admin client) and GitHub activity for "stalled".
 const admin = adminClient();

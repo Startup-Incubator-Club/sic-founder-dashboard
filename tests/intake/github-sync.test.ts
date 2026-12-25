@@ -15,7 +15,7 @@ import {
   windowStart,
 } from "@/lib/intake/github/sync";
 import { adminClient, resetDb } from "../db/helpers";
-import { makeTeam, runsOf, type TeamSetup } from "./granolaFixtures";
+import { makeTeam, runsOf, type TeamSetup } from "./teamFixtures";
 import { connectGithubTo, countsOf, installation, installationsOf, stubGithubEnv } from "./githubFixtures";
 
 const admin = adminClient();
