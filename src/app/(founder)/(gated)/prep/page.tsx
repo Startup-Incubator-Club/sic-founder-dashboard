@@ -1,17 +1,48 @@
-import { PrepForm } from "./PrepForm";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { loadTeamData } from "@/lib/data/teamData";
+import { sprintSummary, type PrepPart } from "@/lib/prep/summary";
+import { getCtx } from "@/lib/supabase/server";
+import { founderTeamId } from "../../team";
 
 export const dynamic = "force-dynamic";
 
-/** No model call while rendering: the draft only runs when the founder presses the button. */
-export default function PrepPage() {
+const HREF = { experiments: "/log/experiments", decisions: "/" } as const;
+
+function Part({ title, part }: { title: string; part: PrepPart }) {
+  return (
+    <>
+      <h3>{title}</h3>
+      <p>{part.text}</p>
+      {part.cite && (
+        <p className="muted">
+          <Link href={HREF[part.cite.table]}>From your {part.cite.table === "experiments" ? "experiment" : "decision"}</Link>
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Plain code over the founder's own rows: no model call. */
+export default async function PrepPage() {
+  const ctx = await getCtx();
+  if (!ctx) redirect("/login");
+  const teamId = await founderTeamId(ctx);
+  if (!teamId) redirect("/login");
+  const s = sprintSummary(await loadTeamData(ctx.db, teamId));
   return (
     <main>
       <h1>Sprint-circle prep</h1>
       <p className="muted">
-        A draft of what you thought, what you ran, what you learned and what you decided, built
-        only from what you logged. It is not saved.
+        Pulled from what you thought, what you ran, what you learned and what you decided, built only from what
+        you logged. It is not saved.
       </p>
-      <PrepForm />
+      <section className="card">
+        <Part title="What I thought" part={s.thought} />
+        <Part title="What I ran" part={s.ran} />
+        <Part title="What I learned" part={s.learned} />
+        <Part title="What I decided" part={s.decided} />
+      </section>
     </main>
   );
 }
