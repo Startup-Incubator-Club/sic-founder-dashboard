@@ -440,12 +440,12 @@
 
     // OAuth server configuration
     "oauth_server": {
-      // Enable OAuth server functionality
-      "enabled": false,
-      // Path for OAuth consent flow UI
+      // Enable OAuth server functionality: the AI connector's sign-in (design doc 2026-12-24).
+      "enabled": true,
+      // Path for OAuth consent flow UI (src/app/oauth/consent), on site_url
       "authorization_url_path": "/oauth/consent",
-      // Allow dynamic client registration
-      "allow_dynamic_registration": false
+      // Allow dynamic client registration: claude.ai, Claude Code and other MCP clients register themselves.
+      "allow_dynamic_registration": true
     }
   },
 

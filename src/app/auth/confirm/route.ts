@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { safeNext } from "@/lib/auth/next";
 import { serverClient } from "@/lib/supabase/server";
 
 const TYPES = ["magiclink", "invite"] as const;
@@ -23,6 +24,8 @@ export async function GET(request: NextRequest) {
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type");
   if (!tokenHash || !isLinkType(type)) return failRedirect(request);
+  const next = safeNext(searchParams.get("next"));
+  const nextField = next ? `\n<input type="hidden" name="next" value="${esc(next)}">` : "";
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -37,7 +40,7 @@ export async function GET(request: NextRequest) {
 <h1>Sign in to the SIC founder dashboard</h1>
 <form method="post" action="/auth/confirm">
 <input type="hidden" name="token_hash" value="${esc(tokenHash)}">
-<input type="hidden" name="type" value="${type}">
+<input type="hidden" name="type" value="${type}">${nextField}
 <button type="submit">Continue</button>
 </form>
 </main>
@@ -58,5 +61,6 @@ export async function POST(request: NextRequest) {
   const db = await serverClient();
   const { error } = await db.auth.verifyOtp({ type, token_hash: tokenHash });
   if (error) return failRedirect(request);
-  return NextResponse.redirect(new URL("/", request.url), 303);
+  const next = safeNext(typeof form?.get("next") === "string" ? (form.get("next") as string) : null);
+  return NextResponse.redirect(new URL(next ?? "/", request.url), 303);
 }
