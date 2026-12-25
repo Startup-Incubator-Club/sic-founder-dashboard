@@ -1,5 +1,4 @@
 import { redirect } from "next/navigation";
-import { provenanceLabel } from "@/lib/intake/provenance";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "../../../team";
 import { ExperimentForm, ResultForm } from "../forms";
@@ -19,7 +18,7 @@ export default async function ExperimentsPage({
   if (!teamId) redirect("/login");
   const { data, error } = await ctx.db
     .from("experiments")
-    .select("id, hypothesis, success_bar, import_source, import_edited, import_changed_at")
+    .select("id, hypothesis, success_bar")
     .eq("team_id", teamId)
     .eq("status", "open")
     .order("created_at", { ascending: false });
@@ -36,7 +35,6 @@ export default async function ExperimentsPage({
         <section key={e.id as string} className="card">
           <p><strong>{e.hypothesis as string}</strong></p>
           <p className="muted">Pass bar: {(e.success_bar as string) ?? "not set"}</p>
-          {provenanceLabel(e) && <p className="muted">{provenanceLabel(e)}</p>}
           <ResultForm experimentId={e.id as string} />
         </section>
       ))}

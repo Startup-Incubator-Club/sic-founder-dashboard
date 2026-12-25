@@ -11,6 +11,15 @@ export default function ConsentPage() {
         <li>
           Staff reads of your data are logged and <Link href="/access">you can see them</Link>.
         </li>
+        <li>The hub runs no AI on your data.</li>
+        <li>
+          If you connect an AI app, it can read, change and delete your team&apos;s data, submit for a gate and ask
+          SIC for a meeting, as you. You choose the app and you check its work.
+        </li>
+        <li>
+          Recordings are sent to Deepgram, using your team&apos;s own Deepgram account, to be turned into text. The
+          audio is deleted once the transcript is saved. Only founders on your team can read transcripts.
+        </li>
         {/* Pending James (consent wording). */}
         <li>
           If nothing new is logged for 14 days, a gate is near with items missing, or your checklist is

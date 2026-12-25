@@ -8,7 +8,10 @@ import { emailSignInLink, signIn } from "./actions";
 export function LoginForms({ showPassword }: { showPassword: boolean }) {
   const [state, action, pending] = useActionState<FormState, FormData>(signIn, {});
   const [linkState, linkAction, linkPending] = useActionState<FormState, FormData>(emailSignInLink, {});
-  const badLink = useSearchParams().get("error") === "link";
+  const params = useSearchParams();
+  const badLink = params.get("error") === "link";
+  // Only the connector's consent page is ever passed on; the server checks it again (safeNext).
+  const next = params.get("next") ?? "";
   return (
     <main className="page">
       <h1>Sign in</h1>
@@ -18,6 +21,7 @@ export function LoginForms({ showPassword }: { showPassword: boolean }) {
         </p>
       )}
       <form action={linkAction} className="form">
+        {next && <input type="hidden" name="next" value={next} />}
         <label>
           Email
           <input name="email" type="email" autoComplete="email" required />
@@ -35,6 +39,7 @@ export function LoginForms({ showPassword }: { showPassword: boolean }) {
         <>
       <h2>Or use a password</h2>
       <form action={action} className="form">
+        {next && <input type="hidden" name="next" value={next} />}
         <label>
           Email
           <input name="email" type="email" autoComplete="email" required />

@@ -10,8 +10,8 @@ describe("vercel.json", () => {
     expect(config.crons).toBeUndefined();
   });
 
-  it("daily-advisors targets the cron route with GET and a 5-field cron", () => {
-    const s = config.schedules["daily-advisors"];
+  it("daily-signals targets the cron route with GET and a 5-field cron", () => {
+    const s = config.schedules["daily-signals"];
     expect(s.path).toBe("/api/cron/daily");
     expect(s.requestMethod).toBe("GET");
     expect(s.schedule.trim().split(/\s+/)).toHaveLength(5);

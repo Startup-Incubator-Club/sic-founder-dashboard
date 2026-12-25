@@ -1,11 +1,10 @@
 /**
  * Per-source on/off switch (design doc, "Env vars"). Each source takes `off`, `fake` or `real`.
  * Unset, or any value other than exactly `real` or `fake`, is `off`. On Vercel, `fake` throws,
- * following `llmFromEnv` and `sendEmail`: a deployed site must never run on canned data.
- * Real model calls still also need LLM_MODE=real.
+ * following `sendEmail`: a deployed site must never run on canned data.
  */
 
-export const SOURCE_MODE_VARS = ["GRANOLA_MODE", "GITHUB_APP_MODE", "INBOUND_EMAIL_MODE", "INTAKE_CHAT_MODE"] as const;
+export const SOURCE_MODE_VARS = ["GITHUB_APP_MODE", "TRANSCRIBE_MODE"] as const;
 
 export type SourceModeVar = (typeof SOURCE_MODE_VARS)[number];
 export type SourceMode = "off" | "fake" | "real";

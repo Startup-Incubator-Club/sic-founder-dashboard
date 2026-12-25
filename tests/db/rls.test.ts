@@ -8,6 +8,8 @@ import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
 const PERMISSION_DENIED = "42501";
 
 const ALL_TABLES = [
+  "recordings",
+  "team_secrets",
   "profiles",
   "teams",
   "team_members",
@@ -17,17 +19,12 @@ const ALL_TABLES = [
   "metric_points",
   "decisions",
   "spend_entries",
-  "intake_drafts",
   "intake_runs",
   "intake_connections",
-  "intake_secrets",
   "intake_webhook_events",
-  "intake_items",
   "github_installations",
   "github_weekly_counts",
   "github_sync_state",
-  "inbound_addresses",
-  "inbound_confirmations",
 ];
 
 let teamA: string;
@@ -122,14 +119,14 @@ describe("row-level security", () => {
 
     const { error } = await client
       .from("interviews")
-      .insert({ team_id: teamB, held_on: "2026-02-01", person: "Mallory" });
+      .insert({ team_id: teamB, held_on: "2026-02-01", person: "Mallory", notes: "n" });
     expectPermissionDenied(error);
     expect(await adminInterviewCount(teamB)).toBe(1);
 
     // Control: inserting for their own team works.
     const own = await client
       .from("interviews")
-      .insert({ team_id: teamA, held_on: "2026-02-01", person: "Carol" });
+      .insert({ team_id: teamA, held_on: "2026-02-01", person: "Carol", notes: "n" });
     expect(own.error).toBeNull();
     expect(await adminInterviewCount(teamA)).toBe(2);
   });
@@ -283,8 +280,8 @@ describe("row-level security", () => {
     const exps = await admin
       .from("experiments")
       .insert([
-        { team_id: teamA, hypothesis: "A hyp" },
-        { team_id: teamB, hypothesis: "B hyp" },
+        { team_id: teamA, hypothesis: "A hyp", test: "A test", success_bar: "A bar" },
+        { team_id: teamB, hypothesis: "B hyp", test: "B test", success_bar: "B bar" },
       ])
       .select("id, team_id");
     expect(exps.error).toBeNull();
@@ -296,13 +293,13 @@ describe("row-level security", () => {
 
     const bad = await client
       .from("decisions")
-      .insert({ team_id: teamA, experiment_id: expB, outcome: "persist" });
+      .insert({ team_id: teamA, experiment_id: expB, outcome: "persist", reason: "r" });
     expectPermissionDenied(bad.error);
 
     // Control: linking to their own team's experiment works.
     const good = await client
       .from("decisions")
-      .insert({ team_id: teamA, experiment_id: expA, outcome: "persist" });
+      .insert({ team_id: teamA, experiment_id: expA, outcome: "persist", reason: "r" });
     expect(good.error).toBeNull();
 
     const rows = await admin.from("decisions").select("experiment_id");
@@ -328,7 +325,7 @@ describe("row-level security", () => {
 
     const insert = await anon
       .from("interviews")
-      .insert({ team_id: teamA, held_on: "2026-02-01", person: "Anon" });
+      .insert({ team_id: teamA, held_on: "2026-02-01", person: "Anon", notes: "n" });
     expectPermissionDenied(insert.error);
     expect(await adminInterviewCount(teamA)).toBe(1);
   });

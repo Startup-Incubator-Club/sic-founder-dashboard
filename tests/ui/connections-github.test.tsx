@@ -29,7 +29,7 @@ import { FakeGithub, setFakeGithub } from "@/lib/intake/github/fromEnv";
 import { syncTeamCounts } from "@/lib/intake/github/sync";
 import { getCtx, serverClient } from "@/lib/supabase/server";
 import { adminClient, asUser, createTestUser, resetDb } from "../db/helpers";
-import { makeTeam, type TeamSetup } from "../intake/granolaFixtures";
+import { makeTeam, type TeamSetup } from "../intake/teamFixtures";
 import { connectGithubTo, installation, stubGithubEnv } from "../intake/githubFixtures";
 
 const admin = adminClient();

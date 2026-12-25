@@ -4,6 +4,10 @@ import { SOURCE_MODE_VARS, sourceEnabled, sourceMode } from "@/lib/intake/mode";
 const env = (vars: Record<string, string>) => vars as unknown as NodeJS.ProcessEnv;
 
 describe("sourceMode", () => {
+  it("has a switch for GitHub and for transcription", () => {
+    expect([...SOURCE_MODE_VARS]).toEqual(["GITHUB_APP_MODE", "TRANSCRIBE_MODE"]);
+  });
+
   it.each(SOURCE_MODE_VARS)("%s is off when unset", (name) => {
     expect(sourceMode(name, env({}))).toBe("off");
     expect(sourceEnabled(name, env({}))).toBe(false);
@@ -16,30 +20,26 @@ describe("sourceMode", () => {
   });
 
   it.each(["", "off", "REAL", "Real", " real", "true", "1", "yes", "fake "])("treats %j as off", (value) => {
-    expect(sourceMode("GRANOLA_MODE", env({ GRANOLA_MODE: value }))).toBe("off");
-  });
-
-  it("reads only its own variable", () => {
-    expect(sourceMode("GITHUB_APP_MODE", env({ GRANOLA_MODE: "real" }))).toBe("off");
+    expect(sourceMode("GITHUB_APP_MODE", env({ GITHUB_APP_MODE: value }))).toBe("off");
   });
 
   it("on Vercel, fake throws and real and off still work", () => {
-    expect(() => sourceMode("GRANOLA_MODE", env({ VERCEL: "1", GRANOLA_MODE: "fake" }))).toThrow(/not allowed on deployed sites/);
-    expect(() => sourceEnabled("INBOUND_EMAIL_MODE", env({ VERCEL: "1", INBOUND_EMAIL_MODE: "fake" }))).toThrow();
-    expect(sourceMode("GRANOLA_MODE", env({ VERCEL: "1", GRANOLA_MODE: "real" }))).toBe("real");
-    expect(sourceMode("GRANOLA_MODE", env({ VERCEL: "1" }))).toBe("off");
+    expect(() => sourceMode("GITHUB_APP_MODE", env({ VERCEL: "1", GITHUB_APP_MODE: "fake" }))).toThrow(/not allowed on deployed sites/);
+    expect(() => sourceEnabled("GITHUB_APP_MODE", env({ VERCEL: "1", GITHUB_APP_MODE: "fake" }))).toThrow();
+    expect(sourceMode("GITHUB_APP_MODE", env({ VERCEL: "1", GITHUB_APP_MODE: "real" }))).toBe("real");
+    expect(sourceMode("GITHUB_APP_MODE", env({ VERCEL: "1" }))).toBe("off");
   });
 
   it("uses process.env by default", () => {
-    const saved = process.env.INTAKE_CHAT_MODE;
+    const saved = process.env.GITHUB_APP_MODE;
     const savedVercel = process.env.VERCEL;
     delete process.env.VERCEL;
-    process.env.INTAKE_CHAT_MODE = "fake";
+    process.env.GITHUB_APP_MODE = "fake";
     try {
-      expect(sourceMode("INTAKE_CHAT_MODE")).toBe("fake");
+      expect(sourceMode("GITHUB_APP_MODE")).toBe("fake");
     } finally {
-      if (saved === undefined) delete process.env.INTAKE_CHAT_MODE;
-      else process.env.INTAKE_CHAT_MODE = saved;
+      if (saved === undefined) delete process.env.GITHUB_APP_MODE;
+      else process.env.GITHUB_APP_MODE = saved;
       if (savedVercel !== undefined) process.env.VERCEL = savedVercel;
     }
   });

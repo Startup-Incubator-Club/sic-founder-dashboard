@@ -11,7 +11,7 @@ import { GITHUB_CONSENT_VERSION } from "@/lib/intake/github/consent";
 import { FakeGithub, setFakeGithub } from "@/lib/intake/github/fromEnv";
 import { getCtx } from "@/lib/supabase/server";
 import { adminClient, createTestUser, resetDb } from "../db/helpers";
-import { makeTeam, type TeamSetup } from "../intake/granolaFixtures";
+import { makeTeam, type TeamSetup } from "../intake/teamFixtures";
 import { STATE_SECRET, countsOf, installation, installationsOf, stubGithubEnv } from "../intake/githubFixtures";
 
 const admin = adminClient();
@@ -92,7 +92,7 @@ describe("GET /api/github/callback", { timeout: 60_000 }, () => {
       settings: { share_counts_with_staff: true },
     });
     // Neither the user token nor an installation token is stored anywhere.
-    for (const t of ["github_installations", "intake_connections", "intake_runs", "intake_secrets", "intake_webhook_events"]) {
+    for (const t of ["github_installations", "intake_connections", "intake_runs", "intake_webhook_events"]) {
       const { data } = await admin.from(t).select("*");
       expect(JSON.stringify(data)).not.toMatch(/ghu_|ghs_|fakeUserToken|fakeInstallToken/);
     }

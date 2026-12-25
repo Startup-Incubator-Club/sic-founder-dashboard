@@ -2,21 +2,12 @@ import type { ReactNode } from "react";
 import { Funnel } from "@/components/charts/Funnel";
 import { Pace } from "@/components/charts/Pace";
 import { TierProgress } from "@/components/charts/TierProgress";
-import { AdvisorCards, type AdvisorCardView } from "@/components/home/AdvisorCards";
-import type { AdviceFollowed, TeamData } from "@/lib/data/types";
+import type { TeamData } from "@/lib/data/types";
 import type { ChecklistItem } from "@/lib/gates/checklist";
 import { laDate } from "@/lib/gates/gateDay";
 import { STANDING_QUESTIONS } from "@/lib/gates/questions";
 import { deriveSnapshot } from "@/lib/home/snapshot";
-import { EvidenceOrigin } from "./EvidenceOrigin";
 import { SpendTable } from "./SpendTable";
-
-const ADVICE_LABEL: Record<AdviceFollowed, string> = {
-  followed: "followed the advice",
-  partly: "partly followed the advice",
-  ignored: "did not follow the advice",
-  none_shown: "no advice was shown",
-};
 
 /** Props only. `data` is the frozen snapshot, never live data. */
 export function ReviewView({
@@ -25,7 +16,6 @@ export function ReviewView({
   submittedAt,
   data,
   rubric,
-  advisorCards,
   decision,
   voteSlot,
   recomputeSlot,
@@ -35,7 +25,6 @@ export function ReviewView({
   submittedAt: string;
   data: TeamData;
   rubric: ChecklistItem[];
-  advisorCards: AdvisorCardView[];
   decision: { result: "pass" | "sprint_again"; decidedAt: string } | null;
   voteSlot: ReactNode;
   recomputeSlot: ReactNode;
@@ -84,8 +73,6 @@ export function ReviewView({
             <p><strong>{snap.experimentsRun}</strong></p>
           </div>
         </div>
-        <h3>Where the evidence came from</h3>
-        <EvidenceOrigin data={data} />
         <h3>Funnel, latest period</h3>
         <Funnel data={snap.funnel} />
         <h3>Interview pace</h3>
@@ -107,28 +94,17 @@ export function ReviewView({
       </section>
 
       <section>
-        <h2>Did the founder listen to the advice?</h2>
+        <h2>Decisions</h2>
         {data.decisions.length === 0 ? (
           <p className="muted">No decisions logged yet.</p>
         ) : (
           <ul>
             {data.decisions.map((d) => (
               <li key={d.id}>
-                {d.outcome}: {ADVICE_LABEL[d.advice_followed ?? "none_shown"]}
+                {d.outcome}: {d.reason ?? "no reason given"}
               </li>
             ))}
           </ul>
-        )}
-      </section>
-
-      <section>
-        <h2>Advisor notes the founder saw</h2>
-        {decision === null ? (
-          <p className="muted">Agent advice is hidden until the committee decides.</p>
-        ) : advisorCards.length > 0 ? (
-          <AdvisorCards cards={advisorCards} />
-        ) : (
-          <p className="muted">No advisor notes had been shown when they submitted.</p>
         )}
       </section>
 

@@ -27,7 +27,6 @@ import { STANDING_QUESTIONS, SPEND_QUESTION } from "@/lib/gates/questions";
 import { nudgeAction } from "@/app/staff/meeting-actions";
 import { syncAllTeams } from "@/lib/signals/sync";
 import { cohortRows } from "@/lib/staff/cohort";
-import { reviewAdvisorCards } from "@/lib/staff/reviewCards";
 import { getCtx } from "@/lib/supabase/server";
 
 const admin = adminClient();
@@ -104,6 +103,12 @@ describe("audit of staff reads", () => {
     as.mockResolvedValue(await ctxFor(seed.users.staffUser));
     await FounderDetailPage({ params: Promise.resolve({ teamId: seed.teams.stalled }) });
     expect(await auditWhat(seed.teams.stalled, seed.users.staffUser)).toEqual(["team_data"]);
+  });
+
+  it("founder detail shows no advisor notes", async () => {
+    as.mockResolvedValue(await ctxFor(seed.users.staffUser));
+    const html = renderToStaticMarkup(await FounderDetailPage({ params: Promise.resolve({ teamId: seed.teams.strong }) }));
+    expect(html).not.toMatch(/advisor/i);
   });
 
   it("founder detail is a 404 for a team the viewer cannot see, with no audit row", async () => {
@@ -335,7 +340,6 @@ describe("review room", () => {
         submittedAt="2027-02-01T00:00:00Z"
         data={data}
         rubric={[{ key: "llc", label: "LLC formed", have: 1, need: 1, met: true }]}
-        advisorCards={[]}
         decision={null}
         voteSlot={null}
         recomputeSlot={null}
@@ -353,62 +357,31 @@ describe("review room", () => {
     expect(html).toContain("$129.00");
   });
 
-  describe("agent advice is sealed until a decision exists", () => {
-    const frozen = (): TeamData => ({
+  it("the review room lists decisions with reasons and shows no AI advice", () => {
+    const frozen: TeamData = {
       team: { id: "t", name: "Alpha", tier: 1, llc_formed: true, showcase_notes: null },
       interviews: [],
       experiments: [],
       metrics: [],
       decisions: [
-        { id: "d1", team_id: "t", experiment_id: null, outcome: "persist", reason: null, advice_followed: "ignored", created_at: "2027-01-01T00:00:00Z" },
+        { id: "d1", team_id: "t", experiment_id: null, outcome: "persist", reason: "Paid pilots doubled", advice_followed: "ignored", created_at: "2027-01-01T00:00:00Z" },
       ],
       spend: [],
-    });
-    const render = (decision: { result: "pass" | "sprint_again"; decidedAt: string } | null) =>
-      renderToStaticMarkup(
-        <ReviewView
-          teamName="Alpha"
-          tier={2}
-          submittedAt="2027-02-01T00:00:00Z"
-          data={frozen()}
-          rubric={[]}
-          advisorCards={[{ id: "c1", agent: "data_quality", claim: "SECRET-CLAIM-77", reasoning: "r", confidence: "low", cites: [] }]}
-          decision={decision}
-          voteSlot={null}
-          recomputeSlot={null}
-        />,
-      );
-
-    it("the loader gives no cards before a decision and the cards after", async () => {
-      const ctx = await ctxFor(seed.users.staffUser);
-      const sub = (await admin.from("gate_submissions").select("created_at").eq("id", submissionId).single()).data!;
-      const ins = await admin.from("advisor_cards").insert({
-        team_id: seed.teams.strong,
-        batch_id: "00000000-0000-0000-0000-0000000000bb",
-        agent: "data_quality",
-        claim: "SEALED-CARD-CLAIM",
-        reasoning: "r",
-        confidence: "low",
-        created_at: new Date(new Date(sub.created_at).getTime() - 60_000).toISOString(),
-      });
-      expect(ins.error).toBeNull();
-      const snap = (await admin.from("gate_submissions").select("snapshot").eq("id", submissionId).single()).data!
-        .snapshot as TeamData;
-      const before = await reviewAdvisorCards(ctx, seed.teams.strong, sub.created_at, snap, false);
-      expect(before).toEqual([]);
-      const after = await reviewAdvisorCards(ctx, seed.teams.strong, sub.created_at, snap, true);
-      expect(after.map((c) => c.claim)).toContain("SEALED-CARD-CLAIM");
-    });
-
-    it("the view hides cards and says why before a decision, and shows them after", () => {
-      const before = render(null);
-      expect(before).not.toContain("SECRET-CLAIM-77");
-      expect(before).toContain("Agent advice is hidden until the committee decides.");
-      expect(before).toContain("did not follow the advice");
-      const after = render({ result: "pass", decidedAt: "2027-02-02T00:00:00Z" });
-      expect(after).toContain("SECRET-CLAIM-77");
-      expect(after).not.toContain("Agent advice is hidden");
-    });
+    };
+    const html = renderToStaticMarkup(
+      <ReviewView
+        teamName="Alpha"
+        tier={2}
+        submittedAt="2027-02-01T00:00:00Z"
+        data={frozen}
+        rubric={[]}
+        decision={null}
+        voteSlot={null}
+        recomputeSlot={null}
+      />,
+    );
+    expect(html).toContain("persist: Paid pilots doubled");
+    expect(html).not.toMatch(/advice|advisor/i);
   });
 
   it("review room vote requires reasons", async () => {

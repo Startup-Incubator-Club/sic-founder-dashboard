@@ -12,17 +12,12 @@ const TABLES = [
   "metric_points",
   "decisions",
   "spend_entries",
-  "intake_drafts",
   "intake_runs",
   "intake_connections",
-  "intake_secrets",
   "intake_webhook_events",
-  "intake_items",
   "github_installations",
   "github_weekly_counts",
   "github_sync_state",
-  "inbound_addresses",
-  "inbound_confirmations",
 ];
 
 describe("core schema", () => {
@@ -34,7 +29,7 @@ describe("core schema", () => {
   it("all core tables exist", async () => {
     const admin = adminClient();
     for (const t of TABLES) {
-      const { error } = await admin.from(t).select("*", { head: true, count: "exact" });
+      const { error } = await admin.from(t).select("*").limit(1);
       expect(error, `table ${t}`).toBeNull();
     }
   });
@@ -68,6 +63,34 @@ describe("core schema", () => {
     expect(users.data.users).toHaveLength(0);
     const teams = await admin.from("teams").select("id");
     expect(teams.data).toHaveLength(0);
+  });
+
+  // 0018: no AI on the server. Probed through PostgREST: a missing table or column is an error.
+  const tableExists = async (t: string) => (await adminClient().from(t).select("*").limit(1)).error === null;
+  const hasColumn = async (t: string, c: string) => (await adminClient().from(t).select(c).limit(1)).error === null;
+
+  it("0018 dropped the AI tables and kept what GitHub needs", async () => {
+    for (const t of ["advisor_cards", "agent_runs", "shadow_verdicts", "intake_drafts", "intake_secrets", "intake_items", "inbound_addresses", "inbound_confirmations"])
+      expect(await tableExists(t), t).toBe(false);
+    for (const t of ["intake_connections", "intake_runs", "intake_webhook_events", "github_installations", "github_weekly_counts"])
+      expect(await tableExists(t), t).toBe(true);
+  });
+
+  it("evidence tables have no provenance columns", async () => {
+    for (const t of ["interviews", "experiments", "metric_points", "spend_entries"]) {
+      expect(await hasColumn(t, "id"), t).toBe(true);
+      for (const c of ["import_source", "import_ref", "draft_id", "import_edited", "imported_at", "import_changed_at"])
+        expect(await hasColumn(t, c), `${t}.${c}`).toBe(false);
+    }
+  });
+
+  it("github_clear_team still runs", async () => {
+    const admin = adminClient();
+    const team = await admin.from("teams").insert({ name: "Clear Team" }).select("id").single();
+    expect(team.error).toBeNull();
+    const { error } = await admin.rpc("github_clear_team", { p_team: team.data!.id, p_by: null, p_code: "test" });
+    expect(error).toBeNull();
+    await resetDb();
   });
 
   it("nudges and nudge_digests have RLS enabled", () => {

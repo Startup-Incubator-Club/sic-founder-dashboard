@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 import { TierProgress } from "@/components/charts/TierProgress";
 import { FounderSignals } from "@/components/signals/FounderSignals";
-import { EvidenceOrigin } from "@/components/staff/EvidenceOrigin";
 import { githubLastActiveOn } from "@/lib/data/github";
 import { getTeamData } from "@/lib/data/teamData";
 import type { NudgeRow } from "@/lib/data/types";
@@ -167,12 +166,6 @@ export default async function GatePage() {
       <section>
         <h2>Checklist</h2>
         <TierProgress items={list.items} />
-      </section>
-
-      <section>
-        <h2>Where your evidence came from</h2>
-        <p className="muted">The committee and SIC staff see these same labels next to your entries.</p>
-        <EvidenceOrigin data={data} />
       </section>
 
       {next === 2 && (

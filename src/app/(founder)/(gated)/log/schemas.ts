@@ -1,10 +1,15 @@
 import { z } from "zod";
 import { inLogWindow, LOG_WINDOW_MESSAGE } from "@/lib/dates";
 
-const required = (label: string) => z.string().trim().min(1, `${label} is required`);
+/** The database's cap on every founder-typed text field (0019 `*_text_size`). */
+export const TEXT_MAX = 50_000;
+const tooLong = (label: string) => `${label} is too long (50,000 characters at most)`;
+
+export const required = (label: string) => z.string().trim().min(1, `${label} is required`).max(TEXT_MAX, tooLong(label));
 const optionalText = z
   .string()
   .trim()
+  .max(TEXT_MAX, tooLong("that text"))
   .optional()
   .transform((v) => (v ? v : undefined));
 

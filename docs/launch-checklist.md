@@ -6,7 +6,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 - [ ] Create the Supabase project (Free until Jan 25). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
-- [ ] `npx supabase db push` (applies migrations 0001 to 0016).
+- [ ] `npx supabase db push` (applies migrations 0001 to 0020).
 - [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
@@ -14,10 +14,8 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 - [ ] Create the Vercel project from the GitHub repo (Hobby plan).
 - [ ] Set the Vercel project's Node.js version to 24.x (Project Settings, Build and Deployment). `package.json` also pins `engines.node` to 24.x.
 - [ ] Set the Vercel function region to match Supabase: Project Settings, Functions, Region, a us-west region (the default is `iad1`).
-- [ ] Set every env var from `.env.example` in Vercel (never in git). Scope: set every secret and mode variable for **Production only**. Preview deployments get none of `EMAIL_MODE`, `LLM_MODE`, `CRON_SECRET`, `SITE_URL` or the keys, so a preview fails loudly instead of emailing links that point at the production host:
+- [ ] Set every env var from `.env.example` in Vercel (never in git). Scope: set every secret and mode variable for **Production only**. Preview deployments get none of `EMAIL_MODE`, `CRON_SECRET`, `SITE_URL` or the keys, so a preview fails loudly instead of emailing links that point at the production host:
   - [ ] `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
-  - [ ] `ANTHROPIC_API_KEY`
-  - [ ] `LLM_MODE=real`
   - [ ] `EMAIL_MODE=real` (deployed sites refuse to send anything else)
   - [ ] `RESEND_API_KEY`
   - [ ] `EMAIL_FROM` on a Resend-verified domain (add the DNS records Resend lists on the sending domain first)
@@ -25,16 +23,14 @@ Everything here is run by a person. Nothing in the repo deploys itself.
   - [ ] `CRON_SECRET` = random, at least 16 characters
   - [ ] `KESHIF_BOOKING_URL` = the Keshif partner's https Calendly or Cal.com link (optional: unset hides the booking link on `/gate`)
   - [ ] `KESHIF_BOOKING_RELEASE` = `auto` (default) or `staff` (pending James, open question S2)
-  - [ ] `INTAKE_CHAT_MODE`: leave unset (off) until James approves the intake models (design doc 2026-12-20, Q11). `real` also needs `LLM_MODE=real`; `fake` refuses to run on Vercel
-  - [ ] `GRANOLA_MODE` = unset (off) until James approves the models and Granola access (design doc Q2, Q8, Q11); then `real`. Never `fake` on Vercel (it throws)
-  - [ ] `INTAKE_ENCRYPTION_KEY` = 32 random bytes, base64 (`openssl rand -base64 32`), **Production only**, only when Granola is switched on. Losing it means every founder reconnects; changing it needs the rotation step in `src/lib/intake/secrets.ts`
   - [ ] `GITHUB_APP_MODE` = unset (off) until James answers design doc Q1 (permissions) and Q8 (who owns the App and its key); then `real` with the GitHub App settings below. Never `fake` on Vercel (it throws)
   - [ ] `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_STATE_SECRET` (32+ random characters), **Production only**, only when GitHub is switched on
-  - [ ] `INBOUND_EMAIL_MODE` = unset (off) until James answers design doc Q4 (domain and DNS) and Q12 (separate Resend account or paid plan), and approves the models (Q11). See "Email forwarding setup" below. Never `fake` on Vercel
+  - [ ] `SECRETS_ENCRYPTION_KEY` = 32 random bytes, base64 (`openssl rand -base64 32`), **Production only**. Keep a copy in the password manager: without it, every team's saved Deepgram key is unreadable and has to be pasted again
+  - [ ] `TRANSCRIBE_MODE=real` once the recording test below passes (unset hides the Record button). Never `fake` on Vercel (it throws)
   - [ ] Do not set `SEED_PASSWORD` in production
 - [ ] Deploy to production.
-- [ ] Vercel schedules: confirm `daily-advisors` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ teams, failed, shadows, signals, digest }`. `signals` and `digest` run before the LLM check, so they appear even when the response is a 500 for the advisor part.
-- [ ] Vercel schedules: confirm `intake-sweep` (07:00, 13:00 and 19:00 America/Los_Angeles, `GET /api/cron/intake`) is active. With `GRANOLA_MODE` off it only prunes old webhook ids and answers `{ "granola": "off" }`. Together with `daily-advisors` that is about 124 scheduled runs a month, far under Hobby's 5,000 (design doc, Sync and scheduling).
+- [ ] Vercel schedules: confirm `daily-signals` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ signals, digest, audio }` (`audio` is how many stale recordings had their audio deleted).
+- [ ] Vercel schedules: confirm `intake-sweep` (07:00, 13:00 and 19:00 America/Los_Angeles, `GET /api/cron/intake`) is active. With `GITHUB_APP_MODE` off it only prunes old webhook ids and answers `{}`. Together with `daily-signals` that is about 124 scheduled runs a month, far under Hobby's 5,000.
 - [ ] Never run `npm run seed` against production.
 
 ### GitHub App setup (only when GitHub is switched on; pending James, design doc Q1 and Q8)
@@ -48,44 +44,46 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 - [ ] Generate a private key, put it in `GITHUB_APP_PRIVATE_KEY` (Vercel Production only), and delete the downloaded file.
 - [ ] Copy the App ID, the slug from the App's public URL, the Client ID and a new client secret into the env vars above.
 - [ ] Test with a staff GitHub account on a throwaway repo: connect at `/connections`, merge a PR, see the number on home within a minute, then disconnect and confirm the App is gone from github.com/settings/installations.
-### Email forwarding setup (P5, only after Q4 and Q12 are answered)
 
-Resend counts every received email against the account's quota (free plan: 100 a day, 3,000 a month) when it arrives, before our code sees it, so the inbound caps (`INBOUND_EMAIL_CAP_PER_TEAM_DAY` 5, `INBOUND_EMAIL_CAP_GLOBAL_DAY` 30) limit what is read, not what is counted. A flood to a leaked address on the sending account could use up the day's sign-in links. Sign-in email itself is unchanged.
+### AI connector setup (design doc 2026-12-24, part 3)
 
-- [ ] Inbound runs on a **separate Resend account** (recommended, Q12) or a paid plan. Never on the sign-in account's free plan
-- [ ] A dedicated subdomain (e.g. `in.<domain>`), not the sending domain: its MX record routes all of that subdomain's mail to Resend. Add the MX record Resend lists for receiving. Or use the account's `<id>.resend.app` address for the pilot
-- [ ] In that Resend account: add a webhook for `email.received` to `$SITE_URL/api/webhooks/resend`; copy its signing secret
-- [ ] Vercel Production: `INBOUND_EMAIL_DOMAIN` (the subdomain), `RESEND_INBOUND_WEBHOOK_SECRET` (the `whsec_` secret), `RESEND_INBOUND_API_KEY` (the inbound account's key; unset falls back to `RESEND_API_KEY`, which only makes sense on a paid plan), then `INBOUND_EMAIL_MODE=real`
-- [ ] Test: create an address on `/connections`, forward a receipt to it, see a spend draft in `/inbox`; set up a Gmail forward and see the confirmation code on `/connections`; rotate and check mail to the old address is dropped
+Supabase's OAuth 2.1 server is in public beta (free during the beta). If it changes or starts charging, only the connector stops; the dashboard keeps working.
+
+- [ ] Hosted project, Authentication, OAuth Server: turn on the OAuth 2.1 server and dynamic client registration, and set the authorization path to `/oauth/consent`. Use the dashboard, not `supabase config push`.
+- [ ] Authentication, URL Configuration: set the Site URL to `$SITE_URL`. The consent page is `$SITE_URL/oauth/consent`.
+- [ ] `SITE_URL` is set in Vercel Production (the connector URL and its metadata are built from it).
+- [ ] `GET $SITE_URL/.well-known/oauth-protected-resource` answers with `resource` `$SITE_URL/api/mcp` and `authorization_servers` `["https://<ref>.supabase.co/auth/v1"]`.
+- [ ] Test with a test founder account: add `$SITE_URL/api/mcp` as a custom connector in claude.ai, sign in, approve, and ask for the team overview. Then press Revoke at `/connections` and confirm the next call is refused. Repeat once with a staff account: every tool call must answer "The AI connector is for founders. Staff use the dashboard."
+
+### Recording setup (design doc 2026-12-24, part 4)
+
+- [ ] Every team has its own Deepgram account (free credit) and one founder has saved its key at `/connections`, Transcription. SIC never holds the teams' Deepgram logins.
+- [ ] Real-phone recording test on iOS Safari and on Android Chrome, with a test founder: record a minute at `/record`, tick the consent box, save, and see the transcript appear. Also lock the screen mid-recording and confirm what was recorded before the lock is kept and can be saved; and leave `/record` mid-recording through the nav, come back, and confirm the unsaved recording is offered.
+- [ ] Confirm the audio is gone after the transcript is saved: Supabase dashboard, Storage, `recordings` bucket, the team's folder is empty.
+- [ ] Decide on Deepgram's Model Improvement Program (James): the hub does not send `mip_opt_out=true`, because Deepgram says opting out can change pricing. The Transcription section tells founders this.
 
 ## B. Before real founders (launch gates)
 
 - [ ] Nightly backup green for 7 days and one restore tested (`docs/backup-restore.md`)
-- [ ] Anthropic monthly spend limit set
-- [ ] Anthropic org rate limits checked in the Console: the daily sweep fires 4 x N Sonnet calls at once with no retries, and a low per-minute limit would return 429 for most of them
-- [ ] `DAILY_RUN_CAP_PER_TEAM` in place
 - [ ] Invite list matches the admitted founders
 - [ ] Consent screen live
-- [ ] Legal review of consent text and AI provider data terms signed off
+- [ ] Legal review of consent text signed off
 - [ ] Permission tests green in CI on `main`
 - [ ] Seeded fake data removed from production
 - [ ] Vercel Hobby commercial-use terms read and accepted (or Pro purchased)
 
 ## C. Before real founders log in
 
-- [ ] James approves the DRAFT shadow rubric (`src/lib/agents/rubric.ts`)
-- [ ] Advisor debounce is decided: a `new_data` run is skipped if a batch for that team started in the last 10 minutes (`NEW_DATA_DEBOUNCE_MS` in `src/lib/agents/limits.ts`). The daily sweep is exempt from the 8 per day cap. Change the constant to tune it
-- [ ] Real-phone check at 390 px: founder pages, login, consent and `/prep`
+- [ ] Real-phone check at 390 px: founder pages, login, consent, `/prep` and `/record`
 - [ ] Run the manual test script below
 - [ ] Optional: switch the schedule to a private function target with `@vercel/schedules`, after `vercel build` confirms the output path
 
 ### Manual test script
 
-1. `npm run seed`, `npm run dev` (local only). Log in as `strong`, `new`, `thin` in turn. Confirm: new shows empty states; thin gets a "not enough data" card.
+1. `npm run seed`, `npm run dev` (local only). Log in as `strong`, `new`, `thin` in turn. Confirm: new shows empty states; `/prep` says "Not logged yet" where nothing is logged.
 2. Log in as `strong`, record a persist decision, confirm a new experiment appears.
 3. As `strong`, submit for Tier 2. As `staff`, `keshif`, and `reviewer` vote. Try voting as `conflictedReviewer` (must fail).
-4. Before the decision, open the compare page as staff: no verdict. After the decision: verdict appears next to the human result.
-5. As `strong`, try to open another team's URL: must redirect.
+4. As `strong`, try to open another team's URL: must redirect.
 
 ## D. Where things are
 
@@ -94,24 +92,23 @@ Resend counts every received email against the account's quota (free plan: 100 a
 | `/login` | Password sign-in, and "Email me a sign-in link" (10 minute cooldown per email) |
 | `/auth/confirm` | Verifies emailed links (invite and sign-in; links expire in 1 hour) |
 | `/consent` | Founder consent screen |
-| `/` | Founder home: advisor cards, decisions, and the "Tell us what happened" chat box (only when `INTAKE_CHAT_MODE` is on) |
-| `/inbox` | Founder drafts inbox: confirm, edit or discard drafts; metric collisions side by side; recent intake runs. Founders of the team only |
-| `/inbox/paste` | Paste notes or a transcript (up to 40,000 characters) to make drafts. Only when `INTAKE_CHAT_MODE` is on |
+| `/` | Founder home: decisions, signals and GitHub counts (while connected) |
 | `/log/*` | Founder logging: interviews, experiments, metrics, spend |
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
-| `/prep` | Sprint prep |
-| `/connections` | Founder connections: connect or disconnect Granola and GitHub (versioned consent each), status, and the sync logs; email forwarding (create, rotate or turn off the team's private address, shown once; Gmail forwarding-confirmation codes) |
+| `/prep` | Sprint prep: what you thought, ran, learned and decided, pulled from your latest experiment and decision (no model call) |
+| `/connections` | Founder connections: "Connect your AI" (connector URL, setup steps, connected apps with Revoke), Transcription (save, replace or remove the team's Deepgram key; never shown back), and connect or disconnect GitHub (versioned consent), status and the sync log |
+| `/record` | Founder recordings: record in the browser (consent tick, 60 minutes at most), transcripts (founders only), Retry, title, link to an interview, delete. The Record button shows only with `TRANSCRIBE_MODE` on and a team Deepgram key (max duration 300 s) |
+| `/oauth/consent` | Where Supabase Auth's OAuth server sends a founder whose AI app asked to connect: Approve or Deny. Founders who accepted `/consent` only; staff see "The AI connector is for founders" |
 | `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |
 | `/staff/review/[submissionId]` | Committee review and votes |
-| `/staff/compare` | Human result next to the sealed shadow verdict |
 | `/api/health` | Health check |
-| `/api/cron/daily` | Syncs meeting signals (nudges) and sends the staff meeting digest (at most once per Pacific day), then daily advisors for every team, and retry of missing shadow verdicts. Needs `Authorization: Bearer $CRON_SECRET` |
-| `/api/cron/intake` | Intake sweep, three times a day: re-lists each connected team's Granola folder from its cursor (backstop for missed webhooks) and prunes webhook ids and Gmail forwarding confirmations older than 7 days; with `GITHUB_APP_MODE` on, also recomputes each connected team's last 8 weeks of GitHub counts. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
+| `/api/mcp` | The AI connector (MCP over Streamable HTTP). Needs a founder's Supabase OAuth access token; acts as that founder through row-level security; 60 calls a minute per user; 401 with `WWW-Authenticate` otherwise |
+| `/.well-known/oauth-protected-resource` | Connector metadata (RFC 9728): names Supabase Auth as the sign-in server |
+| `/api/cron/daily` | Syncs meeting signals (nudges), sends the staff meeting digest (at most once per Pacific day) and deletes recording audio older than 24 hours. Needs `Authorization: Bearer $CRON_SECRET` |
+| `/api/cron/intake` | GitHub sweep, three times a day: prunes webhook ids older than 7 days; with `GITHUB_APP_MODE` on, recomputes each connected team's last 8 weeks of GitHub counts. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
 | `/api/github/callback` | GitHub App install callback: checks the signed state against the session, the founder's team, and GitHub's `/user/installations`, then links the installation and redirects to `/connections?github=<status>`. 404 when `GITHUB_APP_MODE` is off |
 | `/api/webhooks/github` | GitHub App events (`X-Hub-Signature-256` with `GITHUB_APP_WEBHOOK_SECRET`, deduped on `X-GitHub-Delivery`): uninstall, repository changes, merged PRs, closed issues, production deployments. 404 when `GITHUB_APP_MODE` is off; 401 on a bad signature; recounts run after the 200 |
-| `/api/webhooks/granola/[connectionId]` | Granola note events (Standard Webhooks signature, per-connection secret). 404 when `GRANOLA_MODE` is off or the connection is unknown; 401 on a bad signature; work runs after the 200 |
-| `/api/webhooks/resend` | Resend `email.received` for team forwarding addresses (Svix signature, `RESEND_INBOUND_WEBHOOK_SECRET`). 404 when `INBOUND_EMAIL_MODE` is off; 401 on a bad signature; 200 for unknown addresses (dropped silently); work runs after the 200 |
 
 ## E. Bootstrap (once, Supabase SQL editor)
 

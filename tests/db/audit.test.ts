@@ -26,7 +26,7 @@ beforeEach(async () => {
   if (a.error || b.error) throw new Error("team seed failed");
   teamA = a.data.id;
   teamB = b.data.id;
-  await admin.from("interviews").insert({ team_id: teamA, held_on: "2026-01-01", person: "Pat" });
+  await admin.from("interviews").insert({ team_id: teamA, held_on: "2026-01-01", person: "Pat", notes: "Notes" });
 });
 
 describe("audit log", () => {

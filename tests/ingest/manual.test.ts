@@ -104,14 +104,14 @@ describe("provenance and timestamps", () => {
     const db = await asUser(founderId);
     const { data, error } = await db
       .from("experiments")
-      .insert({ team_id: teamId, hypothesis: "h", created_at: "2020-01-01T00:00:00Z" })
+      .insert({ team_id: teamId, hypothesis: "h", test: "t", success_bar: "b", created_at: "2020-01-01T00:00:00Z" })
       .select("created_at")
       .single();
     expect(error).toBeNull();
     // Compare against another row stamped by the database clock, not the host clock (the Docker VM drifts).
     const control = await adminClient()
       .from("experiments")
-      .insert({ team_id: teamId, hypothesis: "control" })
+      .insert({ team_id: teamId, hypothesis: "control", test: "t", success_bar: "b" })
       .select("created_at")
       .single();
     expect(control.error).toBeNull();
