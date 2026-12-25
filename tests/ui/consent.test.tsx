@@ -82,4 +82,10 @@ describe("consent", () => {
     expect(screen.getByText("Don't enter tax or immigration information.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "I understand" })).toBeTruthy();
   });
+
+  it("consent page says the hub runs no AI, and mentions no advisor or AI agent", () => {
+    const { container } = render(<ConsentPage />);
+    expect(screen.getByText("The hub runs no AI on your data.")).toBeTruthy();
+    expect(container.textContent).not.toMatch(/advisor|AI agent/i);
+  });
 });

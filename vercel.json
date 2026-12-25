@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "schedules": {
-    "daily-advisors": {
+    "daily-signals": {
       "schedule": "0 6 * * *",
       "timezone": "America/Los_Angeles",
       "path": "/api/cron/daily",

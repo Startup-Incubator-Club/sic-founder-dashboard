@@ -17,17 +17,12 @@ const ALL_TABLES = [
   "metric_points",
   "decisions",
   "spend_entries",
-  "intake_drafts",
   "intake_runs",
   "intake_connections",
-  "intake_secrets",
   "intake_webhook_events",
-  "intake_items",
   "github_installations",
   "github_weekly_counts",
   "github_sync_state",
-  "inbound_addresses",
-  "inbound_confirmations",
 ];
 
 let teamA: string;

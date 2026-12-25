@@ -1,4 +1,5 @@
 # SIC Founder Dashboard: Automatic Evidence Intake Design
+> Superseded in part by `docs/superpowers/specs/2026-12-24-no-server-ai-design.md` (no AI on the server).
 
 Status: DRAFT for James to review. Written 2026-12-20. Builds on `docs/superpowers/specs/2026-12-15-founder-dashboard-design.md` (v1) and `AGENTS.md`, which stay the authority. Where this file and the code disagree, the code wins and this file is wrong. Implementation plan: `docs/superpowers/plans/2026-12-20-evidence-intake.md`.
 

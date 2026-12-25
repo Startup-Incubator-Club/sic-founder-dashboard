@@ -1,4 +1,5 @@
 # SIC x Keshif Founder Dashboard: v1 Design
+> Superseded in part by `docs/superpowers/specs/2026-12-24-no-server-ai-design.md` (no AI on the server).
 
 Source of truth for requirements. The full, rendered version (with tables and cost math) is the "Founder Dashboard: v1 Requirements" artifact: https://claude.ai/artifact/53nJfFv43YmAWFuCkPM5ZR (owner: SIC). This file is the normative extract the build plan argues from. Where this file and the artifact disagree, ask the user.
 

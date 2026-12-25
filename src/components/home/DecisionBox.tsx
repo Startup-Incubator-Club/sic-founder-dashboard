@@ -52,15 +52,6 @@ export function DecisionBox({ experiments }: { experiments: DecisionExperiment[]
         <textarea name="reason" required />
         {err("reason")}
       </label>
-      <label>
-        Did the advisor notes influence this?
-        <select name="adviceFollowed" defaultValue="none_shown">
-          <option value="none_shown">I did not see any notes</option>
-          <option value="followed">Yes, I followed them</option>
-          <option value="partly">Partly</option>
-          <option value="ignored">I saw them and went another way</option>
-        </select>
-      </label>
       {needsNext && (
         <>
           <h3>Your next experiment</h3>

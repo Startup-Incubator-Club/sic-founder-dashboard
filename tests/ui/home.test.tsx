@@ -91,13 +91,12 @@ describe("home snapshot", () => {
         snapshot={deriveSnapshot(empty())}
         teamName="Alpha"
         openExperiments={[]}
-        advisorSlot={null}
       />,
     );
     expect(screen.getByText("Alpha")).toBeTruthy();
     expect(screen.getAllByText(/no data/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/no interviews logged yet/i)).toBeTruthy();
-    expect(screen.getByText(/advisor notes will show up here/i)).toBeTruthy();
+    expect(screen.queryByText(/advisor/i)).toBeNull();
     expect(screen.getByText(/no experiments to decide on yet/i)).toBeTruthy();
   });
 });

@@ -53,7 +53,6 @@ describe("recordDecision", () => {
       experimentId: expId,
       outcome: "persist",
       reason: "Signal is real",
-      adviceFollowed: "none_shown",
       nextExperiment: next(),
     });
     expect(r.nextExperimentId).toBeTruthy();
@@ -70,7 +69,6 @@ describe("recordDecision", () => {
       experimentId: expId,
       outcome: "pivot",
       reason: "Wrong segment",
-      adviceFollowed: "partly",
       nextExperiment: next({ hypothesis: "Dentists will pay" }),
     });
     expect(r.nextExperimentId).toBeTruthy();
@@ -84,7 +82,6 @@ describe("recordDecision", () => {
         experimentId: expId,
         outcome: "persist",
         reason: "go",
-        adviceFollowed: "none_shown",
       }),
     ).rejects.toThrow();
     expect(await count("decisions", teamId)).toBe(0);
@@ -96,23 +93,21 @@ describe("recordDecision", () => {
       experimentId: expId,
       outcome: "stop",
       reason: "No demand",
-      adviceFollowed: "ignored",
     });
     expect(r.nextExperimentId).toBeNull();
     expect(await count("decisions", teamId)).toBe(1);
     expect(await count("experiments", teamId)).toBe(1);
   });
 
-  it("recordDecision stores adviceFollowed", async () => {
+  it("recordDecision no longer asks about advice and stores null", async () => {
     const ctx = await ctxFor(founderId);
     const r = await recordDecision(ctx, teamId, {
       experimentId: expId,
       outcome: "stop",
       reason: "  Done  ",
-      adviceFollowed: "followed",
     });
     const dec = await admin.from("decisions").select("*").eq("id", r.decisionId).single();
-    expect(dec.data?.advice_followed).toBe("followed");
+    expect(dec.data?.advice_followed).toBeNull();
     expect(dec.data?.reason).toBe("Done");
   });
 
@@ -123,7 +118,6 @@ describe("recordDecision", () => {
         experimentId: otherExpId,
         outcome: "stop",
         reason: "x",
-        adviceFollowed: "none_shown",
       }),
     ).rejects.toThrow();
     expect(await count("decisions", teamId)).toBe(0);
@@ -164,7 +158,6 @@ describe("recordDecision", () => {
         experimentId: expId,
         outcome: "persist",
         reason: "go",
-        adviceFollowed: "none_shown",
         nextExperiment: next(),
       }),
     ).rejects.toThrow(/forced failure/);

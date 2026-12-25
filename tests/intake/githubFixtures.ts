@@ -3,7 +3,7 @@ import { completeGithubInstall, githubInstallUrl } from "@/lib/intake/github/con
 import { GITHUB_CONSENT_VERSION } from "@/lib/intake/github/consent";
 import { FakeGithub, type FakeInstallation } from "@/lib/intake/github/fromEnv";
 import { adminClient } from "../db/helpers";
-import type { TeamSetup } from "./granolaFixtures";
+import type { TeamSetup } from "./teamFixtures";
 
 /** Shared setup for the GitHub tests. FakeGithub only: never the network. */
 
