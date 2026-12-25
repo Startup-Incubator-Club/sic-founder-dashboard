@@ -12,6 +12,10 @@ export default function ConsentPage() {
           Staff reads of your data are logged and <Link href="/access">you can see them</Link>.
         </li>
         <li>The hub runs no AI on your data.</li>
+        <li>
+          If you connect an AI app, it can read, change and delete your team&apos;s data, submit for a gate and ask
+          SIC for a meeting, as you. You choose the app and you check its work.
+        </li>
         {/* Pending James (consent wording). */}
         <li>
           If nothing new is logged for 14 days, a gate is near with items missing, or your checklist is

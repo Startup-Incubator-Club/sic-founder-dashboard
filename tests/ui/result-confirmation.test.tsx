@@ -26,7 +26,7 @@ describe("recording an experiment result", () => {
   it("saves, then redirects to the list with a recorded flag", async () => {
     const team = (await admin.from("teams").insert({ name: "A" }).select("id").single()).data!;
     const founder = await createTestUser("founder", { teamId: team.id });
-    const exp = (await admin.from("experiments").insert({ team_id: team.id, hypothesis: "h" }).select("id").single()).data!;
+    const exp = (await admin.from("experiments").insert({ team_id: team.id, hypothesis: "h", test: "t", success_bar: "b" }).select("id").single()).data!;
     vi.mocked(getCtx).mockResolvedValue(await ctxFromClient(await asUser(founder.id)));
     const form = new FormData();
     form.set("experiment_id", exp.id);

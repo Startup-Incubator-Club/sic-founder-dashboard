@@ -44,7 +44,7 @@ describe("signup is closed", () => {
     const other = await createTestUser("founder", { teamId });
     await admin.from("interviews").insert({
       team_id: teamId,
-      held_on: "2027-01-05",
+      held_on: "2026-01-05",
       person: "P",
       notes: "n",
     });
@@ -68,7 +68,7 @@ describe("signup is closed", () => {
     }
     const ins = await db
       .from("interviews")
-      .insert({ team_id: teamId, held_on: "2027-01-06", person: "X", notes: "y" });
+      .insert({ team_id: teamId, held_on: "2026-01-06", person: "X", notes: "y" });
     expect(ins.error).not.toBeNull();
     expect(other.id).toBeTruthy();
   });

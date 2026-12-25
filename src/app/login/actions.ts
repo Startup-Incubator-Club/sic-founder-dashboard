@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { after } from "next/server";
+import { safeNext } from "@/lib/auth/next";
 import { GENERIC_LINK_MESSAGE, requestSignInLink } from "@/lib/invites/signInLink";
 import { serverClient } from "@/lib/supabase/server";
 import type { FormState } from "../(founder)/(gated)/log/form-state";
@@ -13,7 +14,7 @@ export async function signIn(_prev: FormState, form: FormData): Promise<FormStat
   const db = await serverClient();
   const { error } = await db.auth.signInWithPassword({ email, password });
   if (error) return { ok: false, message: "That email and password did not work." };
-  redirect("/");
+  redirect(safeNext(form.get("next") as string | null) ?? "/");
 }
 
 /**
@@ -23,7 +24,8 @@ export async function signIn(_prev: FormState, form: FormData): Promise<FormStat
 export async function emailSignInLink(_prev: FormState, form: FormData): Promise<FormState> {
   const email = String(form.get("email") ?? "").trim();
   if (!email) return { ok: false, message: "Enter your email." };
-  after(() => requestSignInLink(email));
+  const next = safeNext(form.get("next") as string | null);
+  after(() => requestSignInLink(email, next));
   return { ok: true, message: GENERIC_LINK_MESSAGE };
 }
 

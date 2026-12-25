@@ -87,4 +87,20 @@ describe("/auth/confirm", () => {
     const res = await GET(new NextRequest(`${BASE}/auth/confirm`));
     expect(res.headers.get("location")).toBe(`${BASE}/login?error=link`);
   });
+
+  it("GET carries a safe next into the form and drops an unsafe one", async () => {
+    const next = "/oauth/consent?authorization_id=abc";
+    const ok = await (await GET(new NextRequest(`${BASE}/auth/confirm?token_hash=t&type=magiclink&next=${encodeURIComponent(next)}`))).text();
+    expect(ok).toContain('name="next" value="/oauth/consent?authorization_id=abc"');
+    const bad = await (await GET(new NextRequest(`${BASE}/auth/confirm?token_hash=t&type=magiclink&next=${encodeURIComponent("//evil.test")}`))).text();
+    expect(bad).not.toContain('name="next"');
+  });
+
+  it("POST returns to a safe next after verifying, and to / for an unsafe one", async () => {
+    const next = "/oauth/consent?authorization_id=abc";
+    const res = await POST(postReq({ token_hash: await freshToken(), type: "magiclink", next }));
+    expect(res.headers.get("location")).toBe(`${BASE}${next}`);
+    const res2 = await POST(postReq({ token_hash: await freshToken(), type: "magiclink", next: "https://evil.test/" }));
+    expect(res2.headers.get("location")).toBe(`${BASE}/`);
+  });
 });

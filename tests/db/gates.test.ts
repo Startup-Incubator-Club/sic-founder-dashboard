@@ -33,7 +33,7 @@ async function seedTier2Evidence(teamId: string) {
   const interviews = await admin.from("interviews").insert(
     Array.from({ length: 10 }, (_, i) => ({
       team_id: teamId,
-      held_on: `2027-02-${String(i + 1).padStart(2, "0")}`,
+      held_on: `2026-02-${String(i + 1).padStart(2, "0")}`,
       person: `Person ${i + 1}`,
       notes: `Original notes ${i + 1}`,
     })),
@@ -46,7 +46,9 @@ async function seedTier2Evidence(teamId: string) {
         team_id: teamId,
         hypothesis: `Hypothesis ${n}`,
         test: `Test ${n}`,
+        success_bar: `Bar ${n}`,
         data: `Data ${n}`,
+        result: `Result ${n}`,
         status: "done",
       })),
     )
@@ -54,7 +56,7 @@ async function seedTier2Evidence(teamId: string) {
   if (exps.error) throw new Error(exps.error.message);
   const decisions = await admin
     .from("decisions")
-    .insert(exps.data.map((e) => ({ team_id: teamId, experiment_id: e.id, outcome: "persist" })));
+    .insert(exps.data.map((e) => ({ team_id: teamId, experiment_id: e.id, outcome: "persist", reason: "On track" })));
   if (decisions.error) throw new Error(decisions.error.message);
 }
 
