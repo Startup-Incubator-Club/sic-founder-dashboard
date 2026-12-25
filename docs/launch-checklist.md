@@ -6,7 +6,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 - [ ] Create the Supabase project (Free until Jan 25). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
-- [ ] `npx supabase db push` (applies migrations 0001 to 0016).
+- [ ] `npx supabase db push` (applies migrations 0001 to 0019).
 - [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
@@ -43,6 +43,16 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 - [ ] Copy the App ID, the slug from the App's public URL, the Client ID and a new client secret into the env vars above.
 - [ ] Test with a staff GitHub account on a throwaway repo: connect at `/connections`, merge a PR, see the number on home within a minute, then disconnect and confirm the App is gone from github.com/settings/installations.
 
+### AI connector setup (design doc 2026-12-24, part 3)
+
+Supabase's OAuth 2.1 server is in public beta (free during the beta). If it changes or starts charging, only the connector stops; the dashboard keeps working.
+
+- [ ] Hosted project, Authentication, OAuth Server: turn on the OAuth 2.1 server and dynamic client registration, and set the authorization path to `/oauth/consent`. Use the dashboard, not `supabase config push`.
+- [ ] Authentication, URL Configuration: set the Site URL to `$SITE_URL`. The consent page is `$SITE_URL/oauth/consent`.
+- [ ] `SITE_URL` is set in Vercel Production (the connector URL and its metadata are built from it).
+- [ ] `GET $SITE_URL/.well-known/oauth-protected-resource` answers with `resource` `$SITE_URL/api/mcp` and `authorization_servers` `["https://<ref>.supabase.co/auth/v1"]`.
+- [ ] Test with a test founder account: add `$SITE_URL/api/mcp` as a custom connector in claude.ai, sign in, approve, and ask for the team overview. Then press Revoke at `/connections` and confirm the next call is refused. Repeat once with a staff account: every tool call must answer "The AI connector is for founders. Staff use the dashboard."
+
 ## B. Before real founders (launch gates)
 
 - [ ] Supabase upgraded to Pro with backups on
@@ -77,11 +87,14 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 | `/log/*` | Founder logging: interviews, experiments, metrics, spend |
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep: what you thought, ran, learned and decided, pulled from your latest experiment and decision (no model call) |
-| `/connections` | Founder connections: connect or disconnect GitHub (versioned consent), status and the sync log |
+| `/connections` | Founder connections: "Connect your AI" (connector URL, setup steps, connected apps with Revoke), and connect or disconnect GitHub (versioned consent), status and the sync log |
+| `/oauth/consent` | Where Supabase Auth's OAuth server sends a founder whose AI app asked to connect: Approve or Deny. Founders who accepted `/consent` only; staff see "The AI connector is for founders" |
 | `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |
 | `/staff/review/[submissionId]` | Committee review and votes |
 | `/api/health` | Health check |
+| `/api/mcp` | The AI connector (MCP over Streamable HTTP). Needs a founder's Supabase OAuth access token; acts as that founder through row-level security; 60 calls a minute per user; 401 with `WWW-Authenticate` otherwise |
+| `/.well-known/oauth-protected-resource` | Connector metadata (RFC 9728): names Supabase Auth as the sign-in server |
 | `/api/cron/daily` | Syncs meeting signals (nudges) and sends the staff meeting digest (at most once per Pacific day). Needs `Authorization: Bearer $CRON_SECRET` |
 | `/api/cron/intake` | GitHub sweep, three times a day: prunes webhook ids older than 7 days; with `GITHUB_APP_MODE` on, recomputes each connected team's last 8 weeks of GitHub counts. Needs `Authorization: Bearer $CRON_SECRET` (max duration 300 s) |
 | `/api/github/callback` | GitHub App install callback: checks the signed state against the session, the founder's team, and GitHub's `/user/installations`, then links the installation and redirects to `/connections?github=<status>`. 404 when `GITHUB_APP_MODE` is off |

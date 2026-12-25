@@ -20,6 +20,8 @@ button.link { background: none; color: #0b57d0; padding: 8px 0; }
 /* The eligibility card on /gate follows a section's form (LLC Save): keep it off that button. */
 .gate-eligible { margin-top: 24px; }
 .muted { color: #555; }
+.connect-ai pre { overflow-x: auto; white-space: pre-wrap; word-break: break-all; background: #f3f6fc; padding: 8px 10px; }
+.connect-ai code { word-break: break-all; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 ul.errors { margin: 0; padding-left: 20px; }
 h3 { font-size: 1rem; margin: 1.25rem 0 0.5rem; }

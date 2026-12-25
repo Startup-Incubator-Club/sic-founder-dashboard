@@ -44,7 +44,9 @@ npm run lint && npm run typecheck && npm test && npm run build
 - `src/lib/gates/`: tiers, checklist, submission, votes and tallying.
 - `src/lib/signals/`: meeting signals ("Needs a meeting" on `/staff`, the daily staff digest, the founder's view on `/gate`, the Keshif booking link). Signals are arithmetic over counts and dates in `compute.ts`. Wording lives only in `labels.ts`; computed states say "checklist complete" and "eligible for review", never "ready", "passed" or "cleared". Nudges are written only by the daily cron (`sync_team_nudges`, service role) and by the `request_meeting` / `act_on_nudge` database functions. Nothing here changes `teams.tier`.
 - `src/lib/intake/`: the GitHub App only (AI intake, Granola and email forwarding were removed in 0018). `mode.ts` (the `GITHUB_APP_MODE` switch: off, fake or real; off by default), `secrets.ts` (AES-256-GCM for stored keys), `github/` (App JWT and signed install state in `app.ts`, the path-guarded code-blind client in `client.ts`, weekly counts, consent text, connect and disconnect in `connect.ts`, sync). GitHub makes no drafts: `/api/github/callback` links an installation, and `/api/webhooks/github` plus the sweep at `/api/cron/intake` (three times a day) keep `github_weekly_counts` (numbers only) current; founders see them on home, staff and Keshif on the staff founder page only while the founder shares them (audited as `github_counts`). Founders manage it at `/connections`.
-- `supabase/migrations/`: schema, RLS policies and triggers, `0001` to `0018`.
+- `src/lib/mcp/`: the AI connector at `/api/mcp` (`auth.ts` builds the founder's `Ctx` from the bearer token, `tools.ts` the 21 tools, `server.ts` the handler). Sign-in is Supabase Auth's OAuth 2.1 server, which sends founders to `/oauth/consent`. Founders see the connector URL and revoke apps at `/connections`.
+- `src/lib/evidence/edit.ts`: change or delete a team's own evidence rows (used by the connector).
+- `supabase/migrations/`: schema, RLS policies and triggers, `0001` to `0019`.
 - `tests/`: `db/` (RLS and schema, against the real local DB), `ui/`, and others.
 
 ## Security rules. Don't break these
@@ -53,12 +55,13 @@ npm run lint && npm run typecheck && npm test && npm run build
 2. **No Supabase client in the browser, and no `NEXT_PUBLIC_` env vars.** All Supabase access is server-side.
 3. **Every `"use server"` export is a public endpoint anyone can call.** Build the `Ctx` from the session with `getCtx()`. Never trust a user id, role or team id sent by the client to decide access. Validate input with Zod. Code that takes a `Ctx` lives in plain modules, and the `"use server"` files are thin wrappers around it.
 4. **New tables:** in the same migration, enable RLS, `revoke all ... from anon`, grant only what the policies need, and add RLS tests in `tests/db/`. Supabase's default grants would otherwise let anyone read a new table.
-5. **Migrations:** add a new numbered file (`0019_...sql`). Don't edit existing ones: other people have them applied.
+5. **Migrations:** add a new numbered file (`0020_...sql`). Don't edit existing ones: other people have them applied.
 6. **Founders can't promote themselves.** They never write their own `tier`, role, team membership, gate submissions or decisions. `teams` accepts client updates only to `llc_formed` and `showcase_notes`. A team's tier changes only when a gate decision is recorded.
 7. **Staff reads of a team's data are audited** through `getTeamData(ctx, team, what)` or `auditRead`. Founders see these at `/access`. New staff views of founder data must audit too.
 8. **No model calls from the server. Nothing automated may sway a gate vote.** Founders may use their own AI on their own data; the server only stores data and computes numbers with plain code. `tests/lib/no-server-ai.test.ts` fails if a model SDK comes back.
 9. **Sign-in is invite-only.** Public signup is off. Staff invite people at `/staff/invite`. Sign-in links go through `/auth/confirm`, which shows a Continue button that POSTs, because email scanners open GET links and would use up the one-time token. A new link can't be sent within 10 minutes of the last one. Don't add self-signup.
 10. **`/api/cron/daily` and `/api/cron/intake` require `Authorization: Bearer $CRON_SECRET`** (timing-safe comparison) and answer 401 when the secret isn't set.
+11. **`/api/mcp` acts as the signed-in founder.** Its handler never calls `adminClient()`; its tools reuse the dashboard's plain modules. Input checks live in the database (0019) because connector tokens can reach Supabase's REST API directly. OAuth tokens held by non-founders are refused by restrictive policies. A new table needs a `<table>_oauth_founders_only` policy, and a new function granted to `authenticated` needs `connector_guard()`.
 
 ## Other rules
 

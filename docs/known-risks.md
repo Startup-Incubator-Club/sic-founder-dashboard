@@ -12,6 +12,15 @@ Evidence intake (PRs #2 to #7) was merged into `main` on 2026-12-24 **without a 
 4. **A background job** (`/api/cron/intake`, three times a day) is protected by `CRON_SECRET`, like the daily one.
 5. **Consent texts are drafts** and haven't had a legal review (question 5).
 
+## The AI connector (no human review yet)
+
+The connector (`/api/mcp`, `src/lib/mcp/`, `/oauth/consent`) and migration 0019 (input checks, OAuth guard, call counter) are new code. A fresh automated review reads the branch before the PR; a human review is still worth having before founders connect.
+
+6. **A connector token is a founder's full powers.** It can read, change and delete the team's data, submit for a gate and ask for a meeting. Anyone holding it plus the anon key can also call Supabase's REST API directly, so every form check also lives in the database (0019). A new founder-writable column needs its check added there too.
+7. **Text the founder's AI reads can steer it** (interview notes today, transcripts once recordings land). Damage stays inside that founder's team, and checking it is up to the founder (James, 2026-12-24).
+8. **Staff connector tokens** are refused by restrictive policies on every table and by a guard in each function granted to clients. A new table or function needs the same treatment; `tests/db/oauth-guard.test.ts` checks the existing ones.
+9. **Supabase's OAuth server is a beta.** Locally, its sign-in metadata answers only at `/auth/v1/.well-known/...`, not at the standard `/.well-known/oauth-authorization-server/auth/v1`; MCP clients fall back to the first. Check the hosted project during setup.
+
 ## Older issues the review turned up
 
 - Consent is checked only in the gated layout, so the older server actions don't re-check it (question 20).

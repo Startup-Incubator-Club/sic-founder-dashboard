@@ -88,4 +88,13 @@ describe("consent", () => {
     expect(screen.getByText("The hub runs no AI on your data.")).toBeTruthy();
     expect(container.textContent).not.toMatch(/advisor|AI agent/i);
   });
+
+  it("consent page says what a connected AI app can do", () => {
+    render(<ConsentPage />);
+    expect(
+      screen.getByText(
+        "If you connect an AI app, it can read, change and delete your team's data, submit for a gate and ask SIC for a meeting, as you. You choose the app and you check its work.",
+      ),
+    ).toBeTruthy();
+  });
 });
