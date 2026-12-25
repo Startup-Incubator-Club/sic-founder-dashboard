@@ -4,7 +4,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 ## A. Deploy steps
 
-- [ ] Create the Supabase project (Free until Jan 25). Note the project ref, URL, anon key and service-role key.
+- [ ] Create the Supabase project on the Free plan. It stays on Free: nightly backups replace Pro (`docs/backup-restore.md`). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
 - [ ] `npx supabase db push` (applies migrations 0001 to 0020).
 - [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
