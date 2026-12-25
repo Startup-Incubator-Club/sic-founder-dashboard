@@ -26,7 +26,6 @@ jobs:
             echo "SUPABASE_URL=$(grep '^API_URL=' supabase.env | cut -d= -f2- | tr -d '"')"
             echo "SUPABASE_ANON_KEY=$(grep '^ANON_KEY=' supabase.env | cut -d= -f2- | tr -d '"')"
             echo "SUPABASE_SERVICE_ROLE_KEY=$(grep '^SERVICE_ROLE_KEY=' supabase.env | cut -d= -f2- | tr -d '"')"
-            echo "LLM_MODE=fake"
           } >> "$GITHUB_ENV"
           rm supabase.env
       - run: npm test -- --reporter=verbose
