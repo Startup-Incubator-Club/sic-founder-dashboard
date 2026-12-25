@@ -60,7 +60,7 @@ Resend counts every received email against the account's quota (free plan: 100 a
 
 ## B. Before real founders (launch gates)
 
-- [ ] Supabase upgraded to Pro with backups on
+- [ ] Nightly backup green for 7 days and one restore tested (`docs/backup-restore.md`)
 - [ ] Anthropic monthly spend limit set
 - [ ] Anthropic org rate limits checked in the Console: the daily sweep fires 4 x N Sonnet calls at once with no retries, and a low per-minute limit would return 429 for most of them
 - [ ] `DAILY_RUN_CAP_PER_TEAM` in place

@@ -30,3 +30,7 @@ jobs:
           } >> "$GITHUB_ENV"
           rm supabase.env
       - run: npm test -- --reporter=verbose
+      - name: Install age
+        run: sudo apt-get update -q && sudo apt-get install -y -q age
+      - name: Backup round trip (dump, encrypt, restore, compare counts)
+        run: bash scripts/backup-roundtrip.sh
