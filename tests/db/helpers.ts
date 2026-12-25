@@ -1,3 +1,5 @@
+import { execSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { adminClient } from "@/lib/supabase/admin";
 
@@ -110,4 +112,46 @@ export async function resetDb(): Promise<void> {
       if (del.error) throw new Error(`deleteUser: ${del.error.message}`);
     }
   }
+}
+
+let jwtSecret: string | undefined;
+
+/** The local project's JWT secret (HS256): SUPABASE_JWT_SECRET, else `npx supabase status`. Never printed. */
+function localJwtSecret(): string {
+  if (jwtSecret) return jwtSecret;
+  const fromEnv = process.env.SUPABASE_JWT_SECRET;
+  if (fromEnv) return (jwtSecret = fromEnv);
+  const out = execSync("npx supabase status -o env", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const m = out.match(/^JWT_SECRET="?([^"\r\n]+)"?/m);
+  if (!m) throw new Error("oauthTokenFor: no JWT_SECRET in `supabase status`");
+  return (jwtSecret = m[1]);
+}
+
+const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
+
+/**
+ * A token like the user's session token plus `client_id`, which is what Supabase's OAuth 2.1
+ * server adds to the access tokens it issues to MCP clients. Signed with the local JWT secret.
+ */
+export async function oauthTokenFor(userId: string, clientId = "test-client"): Promise<string> {
+  const client = await asUser(userId);
+  const { data } = await client.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error("oauthTokenFor: no session");
+  const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+  const head = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const body = b64url(JSON.stringify({ ...payload, client_id: clientId }));
+  const sig = createHmac("sha256", localJwtSecret()).update(`${head}.${body}`).digest("base64url");
+  return `${head}.${body}.${sig}`;
+}
+
+/** A PostgREST client that sends this bearer token. */
+export function asToken(token: string): SupabaseClient {
+  const url = process.env.SUPABASE_URL;
+  const anon = process.env.SUPABASE_ANON_KEY;
+  if (!url || !anon) throw new Error("asToken: SUPABASE_URL and SUPABASE_ANON_KEY must be set");
+  return createClient(url, anon, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
 }
