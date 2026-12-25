@@ -77,6 +77,44 @@ describe("/oauth/consent", () => {
     expect(html).toContain(`value="${ID}"`);
   });
 
+  const sendsTo = (redirect_uri: string, name = "Claude") =>
+    oauth.getAuthorizationDetails.mockResolvedValue({
+      data: { authorization_id: ID, redirect_uri, client: { id: "c", name, uri: "", logo_uri: "https://x.example/logo.png" }, user: { id: "u1", email: "f@x" }, scope: "openid" },
+      error: null,
+    });
+
+  it("shows the founder which site approving sends them to, and no warning for claude.ai", async () => {
+    vi.mocked(getCtx).mockResolvedValue(ctxAs("founder"));
+    const html = await page();
+    expect(html).toContain("After you approve, you will be sent to <strong>claude.ai</strong>.");
+    expect(html).not.toContain('role="alert"');
+    expect(html).not.toContain("logo.png");
+  });
+
+  it("no warning for an AI tool on the founder's own computer (Claude Code signs in through localhost)", async () => {
+    vi.mocked(getCtx).mockResolvedValue(ctxAs("founder"));
+    sendsTo("http://localhost:53122/callback");
+    const html = await page();
+    expect(html).toContain("<strong>localhost</strong> (your own computer)");
+    expect(html).not.toContain('role="alert"');
+  });
+
+  it("warns when an app named Claude sends the founder somewhere else", async () => {
+    vi.mocked(getCtx).mockResolvedValue(ctxAs("founder"));
+    sendsTo("https://claude-ai.attacker.example/cb");
+    const html = await page();
+    expect(html).toContain("<strong>claude-ai.attacker.example</strong>");
+    expect(html).toMatch(/role="alert"[^>]*>[^<]*not claude\.ai or your own computer/);
+    expect(html).toContain("Anyone can register an app under any name.");
+  });
+
+  it("warns when the destination cannot be read", async () => {
+    vi.mocked(getCtx).mockResolvedValue(ctxAs("founder"));
+    sendsTo("not a url");
+    const html = await page();
+    expect(html).toContain('role="alert"');
+  });
+
   it("a founder who has not accepted the dashboard consent screen cannot approve", async () => {
     vi.mocked(getCtx).mockResolvedValue(ctxAs("founder"));
     vi.mocked(hasConsented).mockResolvedValue(false);

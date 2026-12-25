@@ -97,4 +97,13 @@ describe("consent", () => {
       ),
     ).toBeTruthy();
   });
+
+  it("consent page says where recordings go and who reads transcripts", () => {
+    render(<ConsentPage />);
+    expect(
+      screen.getByText(
+        "Recordings are sent to Deepgram, using your team's own Deepgram account, to be turned into text. The audio is deleted once the transcript is saved. Only founders on your team can read transcripts.",
+      ),
+    ).toBeTruthy();
+  });
 });

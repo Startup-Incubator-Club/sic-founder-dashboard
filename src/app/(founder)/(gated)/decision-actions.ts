@@ -2,13 +2,13 @@
 import { z } from "zod";
 import type { Ctx } from "@/lib/data/ctx";
 import { addExperiment } from "./log/actions";
-import { ExperimentInput } from "./log/schemas";
+import { ExperimentInput, required } from "./log/schemas";
 
 export const DecisionInput = z
   .object({
     experimentId: z.string().min(1, "pick an experiment"),
     outcome: z.enum(["persist", "pivot", "stop"]),
-    reason: z.string().trim().min(1, "reason is required"),
+    reason: required("reason"),
     nextExperiment: ExperimentInput.optional(),
   })
   .superRefine((v, c) => {

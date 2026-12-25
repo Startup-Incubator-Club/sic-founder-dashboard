@@ -4,6 +4,10 @@ import { SOURCE_MODE_VARS, sourceEnabled, sourceMode } from "@/lib/intake/mode";
 const env = (vars: Record<string, string>) => vars as unknown as NodeJS.ProcessEnv;
 
 describe("sourceMode", () => {
+  it("has a switch for GitHub and for transcription", () => {
+    expect([...SOURCE_MODE_VARS]).toEqual(["GITHUB_APP_MODE", "TRANSCRIBE_MODE"]);
+  });
+
   it.each(SOURCE_MODE_VARS)("%s is off when unset", (name) => {
     expect(sourceMode(name, env({}))).toBe("off");
     expect(sourceEnabled(name, env({}))).toBe(false);

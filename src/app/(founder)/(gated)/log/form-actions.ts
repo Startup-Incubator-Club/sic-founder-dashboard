@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ZodError } from "zod";
 import { getCtx } from "@/lib/supabase/server";
+import { updateRecording } from "@/lib/transcribe/recordings";
 import { founderTeamId } from "../../team";
 import {
   addExperiment,
@@ -47,18 +48,29 @@ const text = (f: FormData, k: string) => {
 export async function submitInterview(_prev: FormState, form: FormData): Promise<FormState> {
   const { ctx, teamId } = await requireFounder();
   if (!teamId) return NO_TEAM;
+  let interviewId: string;
   try {
-    await addInterview(ctx, teamId, {
+    ({ id: interviewId } = await addInterview(ctx, teamId, {
       held_on: text(form, "held_on"),
       person: text(form, "person"),
       notes: text(form, "notes"),
       quotes: text(form, "quotes"),
       assumption: text(form, "assumption"),
-    });
+    }));
   } catch (e) {
     return fail(e);
   }
   revalidatePath("/log/interviews");
+  // Started from a recording: link it. The interview is saved either way.
+  const recordingId = text(form, "recording_id");
+  if (recordingId) {
+    try {
+      await updateRecording(ctx, teamId, recordingId, { interviewId });
+      revalidatePath("/record");
+    } catch {
+      return { ok: true, message: "Interview saved, but it could not be linked to the recording." };
+    }
+  }
   return { ok: true, message: "Interview saved." };
 }
 

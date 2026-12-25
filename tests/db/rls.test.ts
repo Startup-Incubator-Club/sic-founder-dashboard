@@ -8,6 +8,8 @@ import { adminClient, asUser, createTestUser, resetDb } from "./helpers";
 const PERMISSION_DENIED = "42501";
 
 const ALL_TABLES = [
+  "recordings",
+  "team_secrets",
   "profiles",
   "teams",
   "team_members",

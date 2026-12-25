@@ -45,11 +45,17 @@ describe("cron route", () => {
     }
   });
 
-  it("cron route answers only signals and digest: no advisors, no shadow verdicts", async () => {
+  it("cron route answers only signals, digest and audio: no advisors, no shadow verdicts", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const res = await call(`Bearer ${SECRET}`);
     expect(res.status).toBe(200);
-    expect(Object.keys(await res.json()).sort()).toEqual(["digest", "signals"]);
+    expect(Object.keys(await res.json()).sort()).toEqual(["audio", "digest", "signals"]);
+  });
+
+  it("daily cron reports deleted audio", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const body = await (await call(`Bearer ${SECRET}`)).json();
+    expect(typeof body.audio).toBe("number");
   });
 });
 

@@ -1,11 +1,12 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 /**
- * App-side encryption for per-team intake secrets (design doc, "Secrets (D8)"): a founder's Granola
- * API key and webhook signing secret. AES-256-GCM, a random 12-byte IV per value, and the tag stored.
+ * App-side encryption for per-team secrets: today, each team's Deepgram API key (design doc
+ * 2026-12-24, part 2; stored in team_secrets). AES-256-GCM, a random 12-byte IV per value, and the
+ * tag stored.
  *
  * The associated data binds a ciphertext to its row (team, source, purpose). A ciphertext copied into
- * another team's row, or from the webhook-secret slot into the API-key slot, fails to decrypt.
+ * another team's row, or into another purpose's slot, fails to decrypt.
  *
  * Stored format: "v1:<iv b64>:<tag b64>:<ciphertext b64>". The key id (for the `key_id` column) is
  * returned beside it: it is derived from the key, so rotation needs no extra env var. To rotate,
@@ -14,15 +15,15 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
  * Nothing here logs, and no error message ever contains a plaintext, a ciphertext or the key.
  */
 
-export const INTAKE_KEY_ENV = "INTAKE_ENCRYPTION_KEY";
+export const SECRETS_KEY_ENV = "SECRETS_ENCRYPTION_KEY";
 
 const FORMAT = "v1";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const KEY_BYTES = 32;
-const AD_LABEL = "sic-intake-secret";
+const AD_LABEL = "sic-team-secret";
 
-export type SecretSource = "granola" | "github" | "email";
+export type SecretSource = "deepgram";
 
 /** Where a secret lives. All three go into the associated data. */
 export type SecretBinding = {
@@ -60,18 +61,18 @@ export function keyIdOf(key: Buffer): string {
 /** Parses a base64 key. Throws SecretsError (never echoing the value) unless it decodes to 32 bytes. */
 export function parseKey(base64: string | undefined): EncryptionKey {
   if (!base64 || base64.trim() === "") {
-    throw new SecretsError("missing_key", `${INTAKE_KEY_ENV} is not set: intake connections are unavailable`);
+    throw new SecretsError("missing_key", `${SECRETS_KEY_ENV} is not set: stored team keys are unavailable`);
   }
   const key = decodeBase64Strict(base64.trim());
   if (!key || key.length !== KEY_BYTES) {
-    throw new SecretsError("bad_key", `${INTAKE_KEY_ENV} must be ${KEY_BYTES} bytes, base64-encoded`);
+    throw new SecretsError("bad_key", `${SECRETS_KEY_ENV} must be ${KEY_BYTES} bytes, base64-encoded`);
   }
   return { id: keyIdOf(key), key };
 }
 
 /** The current key from the environment. Fails closed where it is unset (Preview deployments, tests). */
 export function keyFromEnv(env: NodeJS.ProcessEnv = process.env): EncryptionKey {
-  return parseKey(env[INTAKE_KEY_ENV]);
+  return parseKey(env[SECRETS_KEY_ENV]);
 }
 
 function associatedData(b: SecretBinding): Buffer {

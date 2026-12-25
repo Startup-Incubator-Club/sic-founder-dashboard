@@ -80,6 +80,8 @@ export async function resetDb(): Promise<void> {
     ["gate_submissions", "id"],
     ["committee_members", "user_id"],
     ["audit_log", "id"],
+    ["recordings", "id"],
+    ["team_secrets", "team_id"],
     ["decisions", "id"],
     ["spend_entries", "id"],
     ["metric_points", "id"],
@@ -100,6 +102,13 @@ export async function resetDb(): Promise<void> {
   for (const [table, col, never = NIL_UUID] of tables) {
     const { error } = await admin.from(table).delete().neq(col, never);
     if (error) throw new Error(`resetDb ${table}: ${error.message}`);
+  }
+
+  // Empty the recordings bucket (0020), one folder per team. Nothing to do without the bucket.
+  const bucket = admin.storage.from("recordings");
+  for (const folder of (await bucket.list("", { limit: 1000 })).data ?? []) {
+    const files = (await bucket.list(folder.name, { limit: 1000 })).data ?? [];
+    if (files.length) await bucket.remove(files.map((f) => `${folder.name}/${f.name}`));
   }
 
   // Deleting shifts the list, so always read page 1 until it is empty.

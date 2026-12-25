@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { redirectHost } from "@/lib/auth/redirect-host";
 import { authorizationId } from "@/lib/auth/next";
 import { hasConsented } from "@/lib/consent";
 import { getCtx } from "@/lib/supabase/server";
@@ -69,6 +70,7 @@ export default async function OAuthConsentPage(props: {
   }
   // Already approved for this app: Supabase hands back the redirect straight away.
   if (!("authorization_id" in data)) redirect(data.redirect_url);
+  const dest = redirectHost(data.redirect_uri);
 
   return (
     <main className="page">
@@ -81,6 +83,19 @@ export default async function OAuthConsentPage(props: {
         This app will be able to read, change and delete your team&apos;s data, submit for a gate and ask SIC for a
         meeting, as you.
       </p>
+      {dest.host ? (
+        <p>
+          After you approve, you will be sent to <strong>{dest.host}</strong>
+          {dest.local ? " (your own computer)" : ""}.
+        </p>
+      ) : null}
+      {!dest.known && (
+        <p role="alert" className="error">
+          This app sends you to {dest.host ? dest.host : "an address that cannot be read"}, not claude.ai or your own
+          computer. Only approve if you started this from your own AI tool just now. Anyone can register an app under
+          any name.
+        </p>
+      )}
       <p className="muted">
         What your AI does with your data is up to you, and you check what it changes. You can disconnect it from
         Connections at any time.

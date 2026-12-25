@@ -22,6 +22,11 @@ button.link { background: none; color: #0b57d0; padding: 8px 0; }
 .muted { color: #555; }
 .connect-ai pre { overflow-x: auto; white-space: pre-wrap; word-break: break-all; background: #f3f6fc; padding: 8px 10px; }
 .connect-ai code { word-break: break-all; }
+.transcript { white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow-y: auto; background: #f3f6fc; padding: 8px 10px; }
+.recordings { list-style: none; padding: 0; }
+.recordings li { margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #e3e3e3; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.recorder button { min-height: 44px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 ul.errors { margin: 0; padding-left: 20px; }
 h3 { font-size: 1rem; margin: 1.25rem 0 0.5rem; }
