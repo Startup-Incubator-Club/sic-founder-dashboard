@@ -1,0 +1,68 @@
+# Nightly encrypted backup of the hosted Supabase database.
+# Lives in the PRIVATE repo Startup-Incubator-Club/sic-dashboard-backups as
+# .github/workflows/nightly-backup.yml (copy it there; this copy is the reviewed source).
+# Setup and restore: docs/backup-restore.md in the dashboard repo.
+#
+# Needs, in the backup repo:
+#   secret   SUPABASE_DB_URL  the session pooler connection string (port 5432), with the password
+#   variable AGE_RECIPIENT    the age public key (age1...); the private key stays offline
+# No step prints either value, and nothing runs with `set -x`.
+name: Nightly backup
+
+on:
+  schedule:
+    - cron: "0 11 * * *" # 03:00 Pacific standard time (04:00 in summer)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Install age
+        run: sudo apt-get update -q && sudo apt-get install -y -q age
+
+      - name: Dump roles, schema and data
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          test -n "$SUPABASE_DB_URL" || { echo "SUPABASE_DB_URL secret is not set" >&2; exit 1; }
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f roles.sql --role-only
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f schema.sql
+          # auth and public only: storage and other Supabase-managed schemas are re-created by the
+          # platform and migrations (scripts/backup-roundtrip.sh checks this restores cleanly).
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f data.sql --data-only --use-copy --schema auth,public
+          # Row counts, for the restore check (numbers only; they go inside the encrypted archive).
+          psql "$SUPABASE_DB_URL" -X -q -tA -c "
+            select 'auth.users=' || (select count(*) from auth.users)
+            union all select 'profiles=' || (select count(*) from public.profiles)
+            union all select 'teams=' || (select count(*) from public.teams)
+            union all select 'interviews=' || (select count(*) from public.interviews)
+            union all select 'experiments=' || (select count(*) from public.experiments)
+            union all select 'metric_points=' || (select count(*) from public.metric_points)
+            union all select 'decisions=' || (select count(*) from public.decisions)
+            union all select 'spend_entries=' || (select count(*) from public.spend_entries)
+            union all select 'gate_submissions=' || (select count(*) from public.gate_submissions)" > counts.txt
+
+      - name: Encrypt
+        env:
+          AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
+        run: |
+          test -n "$AGE_RECIPIENT" || { echo "AGE_RECIPIENT variable is not set" >&2; exit 1; }
+          tar czf backup.tgz roles.sql schema.sql data.sql counts.txt
+          age -r "$AGE_RECIPIENT" -o "backup-$(date -u +%F).tgz.age" backup.tgz
+          rm -f roles.sql schema.sql data.sql counts.txt backup.tgz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backup-${{ github.run_id }}
+          path: backup-*.tgz.age
+          retention-days: 30
+          if-no-files-found: error
