@@ -36,3 +36,25 @@ The recorder, the team keys and the audio cleanup are new code (design doc 2026-
 - Consent is checked only in the gated layout, so the older server actions don't re-check it (question 20).
 - The repo is public, so the GitHub App's settings and webhook paths will be visible (question 19).
 - Struck by 0018: Granola keys, email forwarding, outside text reaching the AI, AI costs, and advisor cards seen by the committee before a decision (question 17). None of these exist any more.
+
+## Review of the service-role paths (Claude, 2026-12-30)
+
+James asked for a review of the five paths that skip row-level security (items 1 and 10). Read line by line on branch `claude/security-pass`; no change was needed. This is an AI review, not a human one.
+
+- **GitHub install callback** (`src/app/api/github/callback/route.ts`, `connect.ts`): founder role, then an HMAC-signed state (constant-time compare, 10-minute expiry, bound to this profile and team), then the team read through RLS and matched to the state, then the state's nonce spent once, then GitHub's own list of the user's installations. Nothing is written before all of that passes. Reconsent and disconnect take the team from RLS, never from input.
+- **GitHub webhook** (`src/app/api/webhooks/github/route.ts`): the signature is checked over the raw body in constant time before anything is parsed; 401 with no secret; replayed delivery ids are dropped; the team always comes from our own installation row. Uninstall/suspend/unsuspend are acted on only when GitHub's API agrees.
+- **GitHub sync** (`sync.ts`, `/api/cron/intake`): every read and write is scoped to the team that owns the installation; it stops under an outdated consent; the cron checks `CRON_SECRET` in constant time.
+- **Team Deepgram key** (`src/lib/transcribe/keys.ts`): save and remove re-check that the caller is a founder on that team (through RLS); the one caller of `loadTeamKey` reads the recording through RLS first; the key is AES-256-GCM encrypted and bound to its team.
+- **`deleteStaleAudio`**: cron-only, deletes audio and never reads it; `stale_recording_objects` is service-role only.
+
+Minor, not fixed:
+- `team_members` allows one person on two teams, but `founderTeamId` and the GitHub code pick one with `limit(1)`. Today that's a correctness quirk, not a leak (RLS already lets such a founder see both teams). If founders should be on one team only, a unique index on `team_members(user_id)` for founders would enforce it. James's call.
+- A replayed `installation_repositories` body (GitHub doesn't sign the delivery id) could re-add a repo id; the sync reads repos through the installation token, so it can't reach a repo the App no longer has.
+
+## Login rate limit (2026-12-30)
+
+`0021_login_throttle.sql` and `src/lib/auth/throttle.ts` (design doc `docs/superpowers/specs/2026-12-30-login-rate-limit-design.md`).
+
+- It trusts the visitor IP headers Vercel sets. Hosted anywhere else, those headers can be spoofed and the per-IP limit is weaker (the per-email limit still holds).
+- It covers the dashboard's own sign-in. Calls straight to Supabase Auth's API with the public key are limited by Supabase itself, by real IP.
+- It fails closed: if migration 0021 isn't applied on the hosted project, nobody can sign in. Push migrations before deploying this.
