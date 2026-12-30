@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.6.0",
+    "@sentry/nextjs": "^11.30.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.1",
     "mcp-handler": "^2.6.0",

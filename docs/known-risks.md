@@ -37,6 +37,13 @@ The recorder, the team keys and the audio cleanup are new code (design doc 2026-
 - The repo is public, so the GitHub App's settings and webhook paths will be visible (question 19).
 - Struck by 0018: Granola keys, email forwarding, outside text reaching the AI, AI costs, and advisor cards seen by the committee before a decision (question 17). None of these exist any more.
 
+## Sentry (no human review yet)
+
+Sentry (sentry.io, US region) receives errors, warnings, performance traces and, for visits that hit an error, a masked replay. Check these before real founders log in.
+
+15. **Sentry is another company that sees something of founders' visits.** Text, inputs and images are masked, and bodies, cookies, headers, query strings and IP addresses are not collected. Page addresses, clicks and layout are sent, and Sentry works out a rough location (city) from the connection. The consent text doesn't mention Sentry yet (pending James).
+16. **Scrubbing is pattern matching.** `src/lib/sentry/scrub.ts` removes emails, query strings, tokens and GitHub repo names. A database error that quotes what someone typed (for example `invalid input syntax for type numeric: "..."`) would still get through.
+
 ## Review of the service-role paths (Claude, 2026-12-30)
 
 James asked for a review of the five paths that skip row-level security (items 1 and 10). Read line by line on branch `claude/security-pass`; no change was needed. This is an AI review, not a human one.

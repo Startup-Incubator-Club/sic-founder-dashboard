@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import * as Sentry from "@sentry/nextjs";
 import { githubMode } from "@/lib/intake/github/fromEnv";
 import { sweepAllGithub } from "@/lib/intake/github/sync";
 import { adminClient } from "@/lib/supabase/admin";
@@ -60,6 +61,7 @@ async function githubSweep(deadline: number): Promise<Part | null> {
     return { status: 200, body: { teams: r.teams, failed: r.failed, swept: r.results.length } };
   } catch (e) {
     console.error("intake cron: GitHub sweep failed:", e instanceof Error ? e.name : "unknown");
+    Sentry.captureException(e, { tags: { cron: "intake-sweep" } });
     return { status: 500, body: { error: "GitHub sweep failed" } };
   }
 }
