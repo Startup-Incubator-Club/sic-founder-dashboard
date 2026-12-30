@@ -49,70 +49,70 @@ export function ReviewView({
         </div>
       )}
 
-      <section>
-        <h2>Rubric inputs</h2>
-        <ul>
-          {rubric.map((i) => (
-            <li key={i.key}>
-              {i.met ? "Met" : "Not met"}: {i.label} ({Math.min(i.have, i.need)} of {i.need})
-            </li>
-          ))}
-        </ul>
-        <TierProgress items={rubric} />
-      </section>
+      <div className="split">
+        <div>
+          <section>
+            <h2>Rubric inputs</h2>
+            <TierProgress items={rubric} />
+          </section>
 
-      <section>
-        <h2>Evidence</h2>
-        <div className="grid2">
-          <div className="card">
-            <p className="muted">Interviews</p>
-            <p><strong>{data.interviews.length}</strong></p>
-          </div>
-          <div className="card">
-            <p className="muted">Experiments finished</p>
-            <p><strong>{snap.experimentsRun}</strong></p>
-          </div>
+          <section>
+            <h2>Evidence</h2>
+            <dl className="facts">
+              <div>
+                <dt>Interviews</dt>
+                <dd>{data.interviews.length}</dd>
+              </div>
+              <div>
+                <dt>Experiments finished</dt>
+                <dd>{snap.experimentsRun}</dd>
+              </div>
+            </dl>
+            <h3>Funnel, latest period</h3>
+            <Funnel data={snap.funnel} />
+            <h3>Interview pace</h3>
+            <Pace data={snap.interviewsPerWeek} />
+          </section>
+
+          <section>
+            <h2>Spend versus outcome</h2>
+            <SpendTable spend={data.spend} />
+          </section>
+
+          <section>
+            <h2>Decisions</h2>
+            {data.decisions.length === 0 ? (
+              <p className="muted">No decisions logged yet.</p>
+            ) : (
+              <ul>
+                {data.decisions.map((d) => (
+                  <li key={d.id}>
+                    {d.outcome}: {d.reason ?? "no reason given"}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
         </div>
-        <h3>Funnel, latest period</h3>
-        <Funnel data={snap.funnel} />
-        <h3>Interview pace</h3>
-        <Pace data={snap.interviewsPerWeek} />
-      </section>
 
-      <section>
-        <h2>Spend versus outcome</h2>
-        <SpendTable spend={data.spend} />
-      </section>
+        <div className="vote">
+          <section>
+            <h2>Standing questions</h2>
+            <ol>
+              {STANDING_QUESTIONS.map((q) => (
+                <li key={q}>{q}</li>
+              ))}
+            </ol>
+          </section>
 
-      <section>
-        <h2>Standing questions</h2>
-        <ol>
-          {STANDING_QUESTIONS.map((q) => (
-            <li key={q}>{q}</li>
-          ))}
-        </ol>
-      </section>
-
-      <section>
-        <h2>Decisions</h2>
-        {data.decisions.length === 0 ? (
-          <p className="muted">No decisions logged yet.</p>
-        ) : (
-          <ul>
-            {data.decisions.map((d) => (
-              <li key={d.id}>
-                {d.outcome}: {d.reason ?? "no reason given"}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section>
-        <h2>Your vote</h2>
-        {voteSlot}
-        {recomputeSlot}
-      </section>
+          <section>
+            <h2>Your vote</h2>
+            {voteSlot}
+            {recomputeSlot}
+          </section>
+        </div>
+      </div>
     </main>
   );
 }

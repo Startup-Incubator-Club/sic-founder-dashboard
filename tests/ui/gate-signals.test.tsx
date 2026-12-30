@@ -255,7 +255,7 @@ describe("founder visibility", () => {
   it("the home notice does not claim SIC was told about a signal with no nudge row yet", async () => {
     // beforeEach deleted every nudge: the stalled signal is live only, as on /gate.
     await signIn(seed.users.stalled);
-    const notice = /<p class="card" role="status">[\s\S]*?<\/p>/.exec(html(await HomePage()))?.[0] ?? "";
+    const notice = /<p class="notice" role="status">[\s\S]*?<\/p>/.exec(html(await HomePage()))?.[0] ?? "";
     expect(notice).toContain("Goes on SIC&#x27;s list at 6 AM: stalled.");
     expect(notice).not.toMatch(/has been told|On SIC&#x27;s list about your team/);
     expect(founderSignals(await gateHtml(seed.users.stalled))).toContain("Goes on SIC&#x27;s list at 6 AM");
@@ -263,7 +263,7 @@ describe("founder visibility", () => {
     // After the cron writes the row, the notice says it is on the list.
     await syncAllTeams(now);
     await signIn(seed.users.stalled);
-    const after = /<p class="card" role="status">[\s\S]*?<\/p>/.exec(html(await HomePage()))?.[0] ?? "";
+    const after = /<p class="notice" role="status">[\s\S]*?<\/p>/.exec(html(await HomePage()))?.[0] ?? "";
     expect(after).toContain("On SIC&#x27;s list about your team: stalled.");
     expect(after).not.toContain("6 AM");
   });

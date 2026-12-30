@@ -44,7 +44,7 @@ export async function ConnectAi({ ctx }: { ctx: Ctx }) {
               {g.client.name || "Unnamed app"}, connected {LA_DAY.format(new Date(g.granted_at))}{" "}
               <form action={revokeAiAppAction} style={{ display: "inline" }}>
                 <input type="hidden" name="client_id" value={g.client.id} />
-                <button type="submit" className="secondary">Revoke</button>
+                <button type="submit" className="secondary danger">Revoke</button>
               </form>
             </li>
           ))}

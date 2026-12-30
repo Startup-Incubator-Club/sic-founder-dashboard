@@ -201,7 +201,7 @@ export function Recorder() {
       )}
       {phase === "recording" && (
         <>
-          <p aria-live="polite">recording {clock(elapsed)}</p>
+          <p aria-live="polite" className="clock">recording {clock(elapsed)}</p>
           <button type="button" onClick={stop}>■ Stop</button>
           <p className="muted">Keep this screen open: phones stop recording when the screen locks.</p>
         </>
@@ -211,17 +211,19 @@ export function Recorder() {
           {recoveredAt !== null && (
             <p role="status">You have an unsaved recording from {timeOfDay.format(new Date(recoveredAt))}. Save it or discard it.</p>
           )}
-          <p>Recorded {clock(elapsed)}</p>
-          <label>
+          <p className="clock">Recorded {clock(elapsed)}</p>
+          <label className="radio">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> Everyone in this
             conversation agreed to be recorded
           </label>
+          <div className="actions">
           <button type="button" onClick={save} disabled={!consent || bytes === 0 || phase === "saving"}>
             {phase === "saving" ? "Saving..." : "Save recording"}
           </button>
-          <button type="button" className="secondary" onClick={discard} disabled={phase === "saving"}>
+          <button type="button" className="secondary danger" onClick={discard} disabled={phase === "saving"}>
             Discard
           </button>
+          </div>
         </>
       )}
       {phase === "transcribing" && <p role="status">Transcribing… (about a minute)</p>}

@@ -25,35 +25,40 @@ export default async function InterviewsPage(props: { searchParams?: Promise<Rec
       <h1>Log an interview</h1>
       <p className="muted">A few lines is plenty. Rough notes beat none.</p>
       {recording ? (
-        <section aria-label="From a recording">
-          <p>
-            From the recording of {LA.format(new Date(recording.created_at))}
-            {recording.title ? ` · ${recording.title}` : ""}. Saving links it to this interview.
-          </p>
-          <details open>
-            <summary>Transcript</summary>
-            <p className="muted">This is other people&apos;s speech: what you log below is what SIC sees.</p>
-            <pre className="transcript">{recording.transcript ?? "No transcript yet."}</pre>
-          </details>
-        </section>
-      ) : (
-        choices.length > 0 && (
-          <section aria-label="Start from a recording">
-            <p>Start from a recording:</p>
-            <ul>
-              {choices.map((r) => (
-                <li key={r.id}>
-                  <Link href={`/log/interviews?recording=${r.id}`}>
-                    {LA.format(new Date(r.created_at))}
-                    {r.title ? ` · ${r.title}` : ""}
-                  </Link>
-                </li>
-              ))}
-            </ul>
+        <div className="pair">
+          <section aria-label="From a recording">
+            <p>
+              From the recording of {LA.format(new Date(recording.created_at))}
+              {recording.title ? ` (${recording.title})` : ""}. Saving links it to this interview.
+            </p>
+            <details open>
+              <summary>Transcript</summary>
+              <p className="muted">This is other people&apos;s speech: SIC sees what you log in the form, not this transcript.</p>
+              <pre className="transcript">{recording.transcript ?? "No transcript yet."}</pre>
+            </details>
           </section>
-        )
+          <InterviewForm heldOn={pacificToday(new Date(recording.created_at))} recordingId={recording.id} />
+        </div>
+      ) : (
+        <>
+          {choices.length > 0 && (
+            <section className="start-from" aria-label="Start from a recording">
+              <p>Start from a recording:</p>
+              <ul>
+                {choices.map((r) => (
+                  <li key={r.id}>
+                    <Link href={`/log/interviews?recording=${r.id}`}>
+                      {LA.format(new Date(r.created_at))}
+                      {r.title ? `, ${r.title}` : ""}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <InterviewForm />
+        </>
       )}
-      <InterviewForm heldOn={recording ? pacificToday(new Date(recording.created_at)) : undefined} recordingId={recording?.id} />
     </main>
   );
 }

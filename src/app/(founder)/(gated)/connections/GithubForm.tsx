@@ -76,7 +76,7 @@ export function GithubDisconnectForm() {
         Yes, disconnect GitHub.
       </label>
       <Notice state={state} />
-      <button type="submit" disabled={pending || state.ok === true}>
+      <button type="submit" className="secondary danger" disabled={pending || state.ok === true}>
         {pending ? "Disconnecting..." : "Disconnect GitHub"}
       </button>
     </form>

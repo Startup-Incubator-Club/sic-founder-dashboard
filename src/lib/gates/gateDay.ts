@@ -1,3 +1,4 @@
+import { daysUntilPacific } from "@/lib/dates";
 import { GATE_DAYS, type Tier } from "./tiers";
 
 const LA_DATE = new Intl.DateTimeFormat("en-US", {
@@ -19,4 +20,13 @@ export function gateDayLabel(tier: Tier): string | null {
 /** A timestamp as its calendar date in Los Angeles. */
 export function laDate(iso: string): string {
   return LA_DATE.format(new Date(iso));
+}
+
+export type NextGate = { tier: number; day: string; daysAway: number };
+
+/** The gate a team at `teamTier` faces next, or undefined when that tier has no gate day. */
+export function nextGate(teamTier: number, now: Date = new Date()): NextGate | undefined {
+  const tier = teamTier + 1;
+  if (tier !== 2 && tier !== 3 && tier !== 4) return undefined;
+  return { tier, day: gateDayLabel(tier) ?? "", daysAway: daysUntilPacific(GATE_DAYS[tier], now) };
 }

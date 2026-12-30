@@ -23,9 +23,11 @@ export default async function ConnectionsPage(props: {
   return (
     <main>
       <h1>Connections</h1>
-      {ai}
-      {transcription}
-      {github}
+      <div className="rows">
+        {ai}
+        {transcription}
+        {github}
+      </div>
     </main>
   );
 }

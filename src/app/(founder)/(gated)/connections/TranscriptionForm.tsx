@@ -28,7 +28,7 @@ export function TranscriptionForm({ hasKey }: { hasKey: boolean }) {
       {hasKey && (
         <form action={remove}>
           <Status state={removed} />
-          <button type="submit" className="secondary" disabled={removing}>Remove key</button>
+          <button type="submit" className="secondary danger" disabled={removing}>Remove key</button>
         </form>
       )}
     </>

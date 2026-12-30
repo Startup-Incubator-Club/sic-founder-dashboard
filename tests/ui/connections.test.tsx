@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
     throw new Error(`REDIRECT:${to}`);
   },
+  usePathname: () => "/connections",
 }));
 
 import ConnectionsPage from "@/app/(founder)/(gated)/connections/page";

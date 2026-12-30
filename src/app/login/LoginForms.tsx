@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { useActionState } from "react";
 import type { FormState } from "../(founder)/(gated)/log/form-state";
+import { Bulb } from "@/components/shell/Bulb";
 import { emailSignInLink, signIn } from "./actions";
 
 export function LoginForms({ showPassword }: { showPassword: boolean }) {
@@ -13,8 +14,12 @@ export function LoginForms({ showPassword }: { showPassword: boolean }) {
   // Only the connector's consent page is ever passed on; the server checks it again (safeNext).
   const next = params.get("next") ?? "";
   return (
-    <main className="page">
+    <main className="page auth">
+      <a className="auth-bulb" href="https://startupincubatorsd.com" aria-label="Startup Incubator Club website">
+        <Bulb scale={4} />
+      </a>
       <h1>Sign in</h1>
+      <p className="muted">The Startup Incubator Club founder dashboard. Accounts are by invite.</p>
       {badLink && (
         <p role="alert" className="error">
           That sign-in link did not work. It may have expired. Ask for a new one below.
@@ -49,7 +54,7 @@ export function LoginForms({ showPassword }: { showPassword: boolean }) {
           <input name="password" type="password" autoComplete="current-password" required />
         </label>
         {state.message && <p role="alert" className="error">{state.message}</p>}
-        <button type="submit" disabled={pending}>{pending ? "Signing in..." : "Sign in"}</button>
+        <button type="submit" className="secondary" disabled={pending}>{pending ? "Signing in..." : "Sign in"}</button>
       </form>
         </>
       )}

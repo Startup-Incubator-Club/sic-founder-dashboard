@@ -13,7 +13,7 @@ export function AskMeetingForm() {
           {state.message}
         </p>
       )}
-      <button type="submit" disabled={pending || state.ok === true}>
+      <button type="submit" className="secondary" disabled={pending || state.ok === true}>
         {pending ? "Sending..." : "Ask SIC for a meeting"}
       </button>
     </form>
