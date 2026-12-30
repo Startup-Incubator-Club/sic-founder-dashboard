@@ -98,6 +98,7 @@ export async function resetDb(): Promise<void> {
     ["team_members", "team_id"],
     ["teams", "id"],
     ["profiles", "id"],
+    ["login_attempts", "id", "-1"],
   ];
   for (const [table, col, never = NIL_UUID] of tables) {
     const { error } = await admin.from(table).delete().neq(col, never);

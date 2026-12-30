@@ -3,6 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const signInWithPassword = vi.fn();
 vi.mock("@/lib/supabase/server", () => ({ serverClient: async () => ({ auth: { signInWithPassword } }) }));
 vi.mock("@/lib/invites/signInLink", () => ({ GENERIC_LINK_MESSAGE: "sent", requestSignInLink: vi.fn() }));
+vi.mock("@/lib/auth/throttle", async (orig) => ({
+  ...(await orig<typeof import("@/lib/auth/throttle")>()),
+  takeLoginAttempt: async () => true,
+  clearLoginAttempts: async () => undefined,
+}));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("next/server", () => ({ after: (fn: () => unknown) => fn() }));
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
