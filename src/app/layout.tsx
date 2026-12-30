@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import { ErrorReplay } from "@/components/ErrorReplay";
 import "./globals.css";
 
 // JetBrains Mono (headings, menu, numbers) is the club site's font. Plex Sans is for reading and typing.
@@ -21,7 +22,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${mono.variable} ${sans.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <ErrorReplay />
+      </body>
     </html>
   );
 }

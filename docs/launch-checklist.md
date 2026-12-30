@@ -27,10 +27,12 @@ Everything here is run by a person. Nothing in the repo deploys itself.
   - [ ] `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_STATE_SECRET` (32+ random characters), **Production only**, only when GitHub is switched on
   - [ ] `SECRETS_ENCRYPTION_KEY` = 32 random bytes, base64 (`openssl rand -base64 32`), **Production only**. Keep a copy in the password manager: without it, every team's saved Deepgram key is unreadable and has to be pasted again
   - [ ] `TRANSCRIBE_MODE=real` once the recording test below passes (unset hides the Record button). Never `fake` on Vercel (it throws)
-  - [ ] Do not set `SEED_PASSWORD` in production
+  - [ ] `SENTRY_AUTH_TOKEN` = an organization token from sentry.io (Settings, Organization Tokens), **Production only**. Only the build uses it, to upload source maps. Without it errors still arrive, but their stack traces are minified
+  - [ ] Do not set `SEED_PASSWORD` or `SENTRY_LOCAL` in production
 - [ ] Deploy to production.
 - [ ] Vercel schedules: confirm `daily-signals` (06:00 America/Los_Angeles, `GET /api/cron/daily`) is active in production, then run it once from the dashboard. It runs at about 06:00 to 06:15 Pacific: Hobby schedules can start up to 15 minutes late. Expect JSON `{ signals, digest, audio }` (`audio` is how many stale recordings had their audio deleted).
 - [ ] Vercel schedules: confirm `intake-sweep` (07:00, 13:00 and 19:00 America/Los_Angeles, `GET /api/cron/intake`) is active. With `GITHUB_APP_MODE` off it only prunes old webhook ids and answers `{}`. Together with `daily-signals` that is about 124 scheduled runs a month, far under Hobby's 5,000.
+- [ ] Sentry: after the first deploy, check that https://startup-incubator-club.sentry.io shows a trace with environment `production`, and after the first 06:00 run that the `daily-signals` monitor checked in.
 - [ ] Never run `npm run seed` against production.
 
 ### GitHub App setup (only when GitHub is switched on; pending James, design doc Q1 and Q8)
