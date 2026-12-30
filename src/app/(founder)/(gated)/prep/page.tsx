@@ -11,15 +11,15 @@ const HREF = { experiments: "/log/experiments", decisions: "/" } as const;
 
 function Part({ title, part }: { title: string; part: PrepPart }) {
   return (
-    <>
-      <h3>{title}</h3>
+    <section>
+      <h2>{title}</h2>
       <p>{part.text}</p>
       {part.cite && (
         <p className="muted">
           <Link href={HREF[part.cite.table]}>From your {part.cite.table === "experiments" ? "experiment" : "decision"}</Link>
         </p>
       )}
-    </>
+    </section>
   );
 }
 
@@ -37,12 +37,12 @@ export default async function PrepPage() {
         Pulled from what you thought, what you ran, what you learned and what you decided, built only from what
         you logged. It is not saved.
       </p>
-      <section className="card">
+      <div className="rows">
         <Part title="What I thought" part={s.thought} />
         <Part title="What I ran" part={s.ran} />
         <Part title="What I learned" part={s.learned} />
         <Part title="What I decided" part={s.decided} />
-      </section>
+      </div>
     </main>
   );
 }

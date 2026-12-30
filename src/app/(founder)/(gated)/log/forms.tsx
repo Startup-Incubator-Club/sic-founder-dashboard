@@ -36,27 +36,29 @@ export function InterviewForm({ heldOn, recordingId }: { heldOn?: string; record
   return (
     <form action={action} className="form" key={state.ok ? "saved" : "editing"}>
       {recordingId && <input type="hidden" name="recording_id" value={recordingId} />}
-      <label>
-        Date
-        <input name="held_on" type="date" defaultValue={heldOn ?? today()} required />
-        <FieldError state={state} name="held_on" />
-      </label>
-      <label>
-        Who did you talk to?
-        <input name="person" required />
-        <FieldError state={state} name="person" />
-      </label>
+      <div className="grid2">
+        <label>
+          Who did you talk to?
+          <input name="person" required />
+          <FieldError state={state} name="person" />
+        </label>
+        <label>
+          Date
+          <input name="held_on" type="date" defaultValue={heldOn ?? today()} required />
+          <FieldError state={state} name="held_on" />
+        </label>
+      </div>
       <label>
         What did you learn?
         <textarea name="notes" required />
         <FieldError state={state} name="notes" />
       </label>
       <label>
-        Best quotes <span className="hint">(optional)</span>
+        <span>Best quotes <span className="hint">(optional)</span></span>
         <textarea name="quotes" />
       </label>
       <label>
-        Assumption this tested <span className="hint">(optional)</span>
+        <span>Assumption this tested <span className="hint">(optional)</span></span>
         <input name="assumption" />
       </label>
       <Status state={state} />
@@ -101,7 +103,7 @@ export function ResultForm({ experimentId }: { experimentId: string }) {
         <FieldError state={state} name="data" />
       </label>
       <label>
-        Result <span className="hint">(it is fine if it failed: say so plainly)</span>
+        <span>Result <span className="hint">(it is fine if it failed: say so plainly)</span></span>
         <textarea name="result" required />
         <FieldError state={state} name="result" />
       </label>
@@ -115,7 +117,7 @@ export function SpendForm() {
   const [state, action, pending] = useActionState<FormState, FormData>(submitSpend, {});
   return (
     <form action={action} className="form" key={state.ok ? "saved" : "editing"}>
-      <label>
+      <label className="short">
         Amount in dollars
         <input name="amount" inputMode="decimal" placeholder="12.50" required />
         <FieldError state={state} name="amount" />
@@ -126,7 +128,7 @@ export function SpendForm() {
         <FieldError state={state} name="what" />
       </label>
       <label>
-        What did it buy? <span className="hint">(optional: a result, a learning, nothing yet)</span>
+        <span>What did it buy? <span className="hint">(optional: a result, a learning, nothing yet)</span></span>
         <textarea name="outcome_bought" />
       </label>
       <Status state={state} />
@@ -180,13 +182,15 @@ export function CsvForm() {
         ...or paste CSV text
         <textarea name="csv" placeholder={"metric,stage,value,period_start\nsignups,acquisition,12,2027-02-01"} />
       </label>
-      <p className="muted">Which column holds each field?</p>
-      <div className="grid2">
-        <label>Metric column<input name="col_metric" defaultValue="metric" /></label>
-        <label>Stage column<input name="col_stage" defaultValue="stage" /></label>
-        <label>Value column<input name="col_value" defaultValue="value" /></label>
-        <label>Period start column<input name="col_period_start" defaultValue="period_start" /></label>
-      </div>
+      <details>
+        <summary>Which column holds each field?</summary>
+        <div className="grid2">
+          <label>Metric column<input name="col_metric" defaultValue="metric" /></label>
+          <label>Stage column<input name="col_stage" defaultValue="stage" /></label>
+          <label>Value column<input name="col_value" defaultValue="value" /></label>
+          <label>Period start column<input name="col_period_start" defaultValue="period_start" /></label>
+        </div>
+      </details>
       <Status state={state} />
       <button type="submit" disabled={pending}>{pending ? "Importing..." : "Import CSV"}</button>
     </form>

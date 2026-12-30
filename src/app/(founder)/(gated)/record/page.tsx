@@ -55,7 +55,7 @@ export default async function RecordPage(props: { searchParams?: Promise<Record<
         <section aria-labelledby="transcript">
           <h2 id="transcript">
             Transcript: {when(reading.created_at)}
-            {reading.title ? ` · ${reading.title}` : ""}
+            {reading.title ? `, ${reading.title}` : ""}
           </h2>
           <p className="muted">This is other people&apos;s speech. Check anything you or your AI take from it.</p>
           <pre className="transcript">{reading.transcript ?? "No transcript yet."}</pre>
@@ -70,18 +70,23 @@ export default async function RecordPage(props: { searchParams?: Promise<Record<
         <ul className="recordings">
           {recordings.map((r) => (
             <li key={r.id}>
-              <p>
-                {when(r.created_at)} · {minutes(r.duration_seconds)}
-                {r.title ? ` · ${r.title}` : ""} <span className="muted">{statusText(r)}</span>
-                {r.interview_id && <span className="muted"> · linked to an interview</span>}
-              </p>
+              <div>
+                <p>
+                  <strong>{r.title || when(r.created_at)}</strong>
+                </p>
+                <p className="muted small">
+                  {r.title ? `${when(r.created_at)}, ` : ""}
+                  {minutes(r.duration_seconds)}, {statusText(r)}
+                  {r.interview_id && <span>, linked to an interview</span>}
+                </p>
+              </div>
               <div className="row-actions">
                 {r.status === "ready" && <Link href={`/record?read=${r.id}`}>Read transcript</Link>}
                 {r.retryable && <RetryButton id={r.id} label={r.status === "uploading" ? "Transcribe" : "Retry"} />}
                 {r.status === "ready" && !r.interview_id && (
                   <form action={startInterviewAction}>
                     <input type="hidden" name="id" value={r.id} />
-                    <button type="submit">Start an interview from this</button>
+                    <button type="submit" className="secondary">Start an interview from this</button>
                   </form>
                 )}
               </div>
@@ -104,7 +109,7 @@ export default async function RecordPage(props: { searchParams?: Promise<Record<
                         <option value="">None</option>
                         {interviews.map((i) => (
                           <option key={i.id} value={i.id}>
-                            {i.held_on} · {i.person}
+                            {i.held_on}, {i.person}
                           </option>
                         ))}
                       </select>
@@ -114,7 +119,7 @@ export default async function RecordPage(props: { searchParams?: Promise<Record<
                 )}
                 <form action={deleteAction}>
                   <input type="hidden" name="id" value={r.id} />
-                  <button type="submit" className="secondary">Delete recording and transcript</button>
+                  <button type="submit" className="secondary danger">Delete recording and transcript</button>
                 </form>
               </details>
             </li>

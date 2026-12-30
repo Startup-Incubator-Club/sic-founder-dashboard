@@ -163,53 +163,59 @@ export default async function GatePage() {
 
       {latest && <Status sub={latest} />}
 
-      <section>
-        <h2>Checklist</h2>
-        <TierProgress items={list.items} />
-      </section>
+      <div className="split">
+        <div>
+          <section>
+            <h2>Checklist</h2>
+            <TierProgress items={list.items} />
+          </section>
 
-      {next === 2 && (
-        <section>
-          <h2>Your LLC</h2>
-          <p className="muted">You confirm this yourself; the committee sees your answer with your evidence.</p>
-          <LlcForm formed={data.team.llc_formed} />
-        </section>
-      )}
-      {next === 5 && (
-        <section>
-          <h2>Showcase notes</h2>
-          <ShowcaseNotesForm notes={data.team.showcase_notes ?? ""} />
-        </section>
-      )}
+          {next === 2 && (
+            <section>
+              <h2>Your LLC</h2>
+              <p className="muted">You confirm this yourself; the committee sees your answer with your evidence.</p>
+              <LlcForm formed={data.team.llc_formed} />
+            </section>
+          )}
+          {next === 5 && (
+            <section>
+              <h2>Showcase notes</h2>
+              <ShowcaseNotesForm notes={data.team.showcase_notes ?? ""} />
+            </section>
+          )}
 
-      {eligible ? (
-        <div className="card gate-eligible">
-          <p>
-            <strong>{ELIGIBLE_TEXT}</strong>
-          </p>
-          {link && <BookingButton link={link} />}
-          <AskMeetingForm />
+          {!waiting && (
+            <section>
+              <h2>Ask for review</h2>
+              <p className="muted">
+                Submitting freezes a copy of everything you have logged. The committee reviews that
+                copy.
+              </p>
+              <SubmitGateForm tier={next} complete={list.complete} />
+            </section>
+          )}
         </div>
-      ) : (
-        <section>
-          <h2>Talk to SIC</h2>
-          <p className="muted">Stuck, or want a second opinion? SIC staff see your request on their dashboard right away.</p>
-          <AskMeetingForm />
-        </section>
-      )}
 
-      {!waiting && (
-        <section>
-          <h2>Ask for review</h2>
-          <p className="muted">
-            Submitting freezes a copy of everything you have logged. The committee reviews that
-            copy.
-          </p>
-          <SubmitGateForm tier={next} complete={list.complete} />
-        </section>
-      )}
+        <div>
+          {eligible ? (
+            <div className="card gate-eligible">
+              <p>
+                <strong>{ELIGIBLE_TEXT}</strong>
+              </p>
+              {link && <BookingButton link={link} />}
+              <AskMeetingForm />
+            </div>
+          ) : (
+            <section>
+              <h2>Talk to SIC</h2>
+              <p className="muted">Stuck, or want a second opinion? SIC staff see your request on their dashboard right away.</p>
+              <AskMeetingForm />
+            </section>
+          )}
 
-      <FounderSignals live={live} unavailable={signalsFailed} />
+          <FounderSignals live={live} unavailable={signalsFailed} />
+        </div>
+      </div>
     </main>
   );
 }

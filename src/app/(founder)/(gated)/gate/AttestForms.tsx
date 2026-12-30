@@ -20,7 +20,7 @@ export function LlcForm({ formed }: { formed: boolean }) {
         <input name="llc_formed" type="checkbox" defaultChecked={formed} /> Our LLC is formed
       </label>
       <Msg state={state} />
-      <button type="submit" disabled={pending}>{pending ? "Saving..." : "Save"}</button>
+      <button type="submit" className="secondary" disabled={pending}>{pending ? "Saving..." : "Save"}</button>
     </form>
   );
 }
@@ -34,7 +34,7 @@ export function ShowcaseNotesForm({ notes }: { notes: string }) {
         <textarea name="showcase_notes" defaultValue={notes} maxLength={5000} />
       </label>
       <Msg state={state} />
-      <button type="submit" disabled={pending}>{pending ? "Saving..." : "Save notes"}</button>
+      <button type="submit" className="secondary" disabled={pending}>{pending ? "Saving..." : "Save notes"}</button>
     </form>
   );
 }

@@ -12,7 +12,7 @@ function ActionButton({ nudgeId, action }: { nudgeId: string; action: NudgeActio
     <form action={formAction} className="form">
       <input type="hidden" name="nudgeId" value={nudgeId} />
       <input type="hidden" name="action" value={action} />
-      <button type="submit" disabled={pending}>
+      <button type="submit" className="secondary" disabled={pending}>
         {ACTION_LABEL[action]}
       </button>
       {state.ok === false && state.message && (

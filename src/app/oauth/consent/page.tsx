@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Bulb } from "@/components/shell/Bulb";
 import { redirectHost } from "@/lib/auth/redirect-host";
 import { authorizationId } from "@/lib/auth/next";
 import { hasConsented } from "@/lib/consent";
@@ -28,6 +29,7 @@ export default async function OAuthConsentPage(props: {
   if (!id) {
     return (
       <main className="page">
+        <Bulb scale={3} />
         <h1>Connect your AI</h1>
         <p role="alert" className="error">This connection link is not valid. Start again from your AI tool.</p>
       </main>
@@ -39,6 +41,7 @@ export default async function OAuthConsentPage(props: {
   if (ctx.role !== "founder") {
     return (
       <main className="page">
+        <Bulb scale={3} />
         <h1>Connect your AI</h1>
         <p>The AI connector is for founders. Staff use the dashboard.</p>
         <DenyForm id={id} />
@@ -49,6 +52,7 @@ export default async function OAuthConsentPage(props: {
   if (!(await hasConsented(ctx))) {
     return (
       <main className="page">
+        <Bulb scale={3} />
         <h1>Connect your AI</h1>
         <p>
           Accept the <Link href="/consent">consent screen</Link> in the dashboard first, then start again from your
@@ -63,6 +67,7 @@ export default async function OAuthConsentPage(props: {
   if (error || !data) {
     return (
       <main className="page">
+        <Bulb scale={3} />
         <h1>Connect your AI</h1>
         <p role="alert" className="error">This connection request has expired or is not valid. Start again from your AI tool.</p>
       </main>
@@ -74,6 +79,7 @@ export default async function OAuthConsentPage(props: {
 
   return (
     <main className="page">
+      <Bulb scale={3} />
       <h1>Connect {data.client.name || "this app"}</h1>
       <p>
         <strong>{data.client.name || "This app"}</strong> wants to connect to your team&apos;s data in the SIC
@@ -100,11 +106,13 @@ export default async function OAuthConsentPage(props: {
         What your AI does with your data is up to you, and you check what it changes. You can disconnect it from
         Connections at any time.
       </p>
-      <form action={approveAction}>
-        <input type="hidden" name="authorization_id" value={id} />
-        <button type="submit">Approve</button>
-      </form>
-      <DenyForm id={id} />
+      <div className="actions">
+        <form action={approveAction}>
+          <input type="hidden" name="authorization_id" value={id} />
+          <button type="submit">Approve</button>
+        </form>
+        <DenyForm id={id} />
+      </div>
     </main>
   );
 }

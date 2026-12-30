@@ -1,10 +1,26 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { signOut } from "@/app/login/actions";
+import type { NavItem } from "@/components/shell/Nav";
+import { Shell } from "@/components/shell/Shell";
 import { getCtx } from "@/lib/supabase/server";
 import { founderTeamId } from "./team";
 
 export const dynamic = "force-dynamic";
+
+const MENU: NavItem[][] = [
+  [{ href: "/", label: "Home", under: [] }],
+  [
+    { href: "/record", label: "Record" },
+    { href: "/log/interviews", label: "Interviews" },
+    { href: "/log/experiments", label: "Experiments" },
+    { href: "/log/metrics", label: "Metrics" },
+    { href: "/log/spend", label: "Spend" },
+  ],
+  [
+    { href: "/gate", label: "Gate" },
+    { href: "/prep", label: "Sprint prep" },
+  ],
+  [{ href: "/connections", label: "Connections" }],
+];
 
 export default async function FounderLayout({ children }: { children: React.ReactNode }) {
   const ctx = await getCtx();
@@ -19,22 +35,8 @@ export default async function FounderLayout({ children }: { children: React.Reac
     );
   }
   return (
-    <div className="page">
-      <nav className="nav">
-        <Link href="/">Home</Link>
-        <Link href="/record">Record</Link>
-        <Link href="/log/interviews">Interviews</Link>
-        <Link href="/log/experiments">Experiments</Link>
-        <Link href="/log/metrics">Metrics</Link>
-        <Link href="/log/spend">Spend</Link>
-        <Link href="/gate">Gate</Link>
-        <Link href="/prep">Sprint prep</Link>
-        <Link href="/connections">Connections</Link>
-        <form action={signOut}>
-          <button type="submit" className="link">Sign out</button>
-        </form>
-      </nav>
+    <Shell home="/" groups={MENU}>
       {children}
-    </div>
+    </Shell>
   );
 }

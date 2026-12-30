@@ -1,9 +1,11 @@
 import Link from "next/link";
+import { Bulb } from "@/components/shell/Bulb";
 import { acceptConsentAction } from "./actions";
 
 export default function ConsentPage() {
   return (
     <main className="page">
+      <Bulb scale={3} />
       <h1>Before you start</h1>
       <ul className="consent">
         <li>SIC and Keshif can see everything you log.</li>

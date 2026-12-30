@@ -32,19 +32,21 @@ export function DecisionBox({ experiments }: { experiments: DecisionExperiment[]
       </label>
       <fieldset>
         <legend>What did you decide?</legend>
-        {(["persist", "pivot", "stop"] as const).map((o) => (
-          <label key={o} className="radio">
-            <input
-              type="radio"
-              name="outcome"
-              value={o}
-              required
-              checked={outcome === o}
-              onChange={() => setOutcome(o)}
-            />
-            {o}
-          </label>
-        ))}
+        <div className="choices">
+          {(["persist", "pivot", "stop"] as const).map((o) => (
+            <label key={o} className="radio choice">
+              <input
+                type="radio"
+                name="outcome"
+                value={o}
+                required
+                checked={outcome === o}
+                onChange={() => setOutcome(o)}
+              />
+              <span>{o}</span>
+            </label>
+          ))}
+        </div>
         {err("outcome")}
       </fieldset>
       <label>

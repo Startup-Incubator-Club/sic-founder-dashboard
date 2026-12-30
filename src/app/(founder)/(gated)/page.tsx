@@ -6,6 +6,7 @@ import { GithubWeekly } from "@/components/github/GithubWeekly";
 import { githubLastActiveOn, githubWeeksForFounder } from "@/lib/data/github";
 import { getTeamData } from "@/lib/data/teamData";
 import { deriveSnapshot } from "@/lib/home/snapshot";
+import { nextGate } from "@/lib/gates/gateDay";
 import { GATE_DAYS } from "@/lib/gates/tiers";
 import { computeSignals } from "@/lib/signals/compute";
 import { homeNotice } from "@/lib/signals/labels";
@@ -48,6 +49,7 @@ export default async function HomePage() {
       benchmarks={benchmarks}
       snapshot={deriveSnapshot(data)}
       teamName={data.team.name}
+      nextGate={nextGate(data.team.tier, now)}
       openExperiments={[...data.experiments]
         .reverse()
         .map((e) => ({ id: e.id, hypothesis: e.hypothesis, status: e.status }))}
@@ -64,12 +66,12 @@ export default async function HomePage() {
   return (
     <>
       {signals.length > 0 && (
-        <p className="card" role="status">
+        <p className="notice" role="status">
           <Link href="/gate">{homeNotice(signals)}</Link>
         </p>
       )}
-      {github}
       {home}
+      {github}
     </>
   );
 }

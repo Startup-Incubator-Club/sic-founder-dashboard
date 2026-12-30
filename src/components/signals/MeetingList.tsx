@@ -74,9 +74,11 @@ export function MeetingList({ rows, mode }: { rows: CohortRow[]; mode: BookingMo
         page.
       </p>
       {open.length === 0 && <p className="muted">No team is on the list right now.</p>}
-      {open.map((i) => (
-        <NudgeCard key={key(i)} item={i} mode={mode} />
-      ))}
+      <div className="cards">
+        {open.map((i) => (
+          <NudgeCard key={key(i)} item={i} mode={mode} />
+        ))}
+      </div>
       {handled.length > 0 && (
         <details>
           <summary>Handled ({handled.length})</summary>

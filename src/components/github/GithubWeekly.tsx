@@ -19,17 +19,16 @@ export function GithubWeekly({ weeks, audience }: { weeks: GithubWeek[]; audienc
   if (weeks.length === 0) return null;
   const [current] = weeks;
   return (
-    <section aria-labelledby="github-weekly">
+    <section className="below-home" aria-labelledby="github-weekly">
       <h2 id="github-weekly">GitHub this week</h2>
-      <div className="grid2">
+      <dl className="facts">
         {STATS.map((s) => (
-          <div className="card" key={s.key}>
-            <strong>{current[s.key]}</strong>
-            <br />
-            <span className="muted">{s.label}</span>
+          <div key={s.key}>
+            <dt>{s.label}</dt>
+            <dd>{current[s.key]}</dd>
           </div>
         ))}
-      </div>
+      </dl>
       <div className="table-wrap">
         <table>
           <caption className="muted">Last {weeks.length} weeks (Monday start, Pacific time)</caption>

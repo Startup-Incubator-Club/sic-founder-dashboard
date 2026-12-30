@@ -11,10 +11,13 @@ export function AccessLogList({ entries }: { entries: AccessEntry[] }) {
     return <p className="muted">No one outside the team has looked at this data yet.</p>;
   }
   return (
-    <ul>
+    <ul className="log">
       {entries.map((e, i) => (
         <li key={i}>
-          {laDate(e.at)}: <strong>{e.readerName}</strong> ({ROLES[e.readerRole]}), {midSentence(accessWhat(e.what))}
+          <span className="muted">{laDate(e.at)}</span>
+          <span>
+            <strong>{e.readerName}</strong> ({ROLES[e.readerRole]}), {midSentence(accessWhat(e.what))}
+          </span>
         </li>
       ))}
     </ul>

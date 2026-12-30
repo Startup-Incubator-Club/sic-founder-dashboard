@@ -1,16 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { TierProgress } from "@/components/charts/TierProgress";
 import { HomeView } from "@/components/home/HomeView";
 import { AccessLogList } from "@/components/staff/AccessLogList";
 import { GithubWeekly } from "@/components/github/GithubWeekly";
 import { teamAccessLog } from "@/lib/data/accessLog";
 import { githubWeeksForStaff } from "@/lib/data/github";
 import { getTeamData } from "@/lib/data/teamData";
-import { checklist } from "@/lib/gates/checklist";
-import { gateDayLabel, laDate } from "@/lib/gates/gateDay";
+import { laDate, nextGate } from "@/lib/gates/gateDay";
 import { latestSubmission } from "@/lib/gates/submit";
-import type { Tier } from "@/lib/gates/tiers";
 import { deriveSnapshot } from "@/lib/home/snapshot";
 import { requireStaffCtx, UUID } from "../../guard";
 
@@ -33,10 +30,6 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
     githubWeeksForStaff(ctx, teamId),
   ]);
 
-  const next = data.team.tier + 1;
-  const list = next <= 5 ? checklist(next as Tier, data) : null;
-  const day = next <= 5 ? gateDayLabel(next as Tier) : null;
-
   return (
     <>
       <p>
@@ -47,22 +40,13 @@ export default async function FounderDetailPage({ params }: { params: Promise<{ 
         snapshot={deriveSnapshot(data)}
         teamName={data.team.name}
         openExperiments={[]}
+        nextGate={nextGate(data.team.tier)}
       />
       {githubWeeks && <GithubWeekly weeks={githubWeeks} audience="staff" />}
-      <div>
-        <section>
-          <h2>{list ? `Tier ${next} checklist` : "Every tier cleared"}</h2>
-          {list && (
-            <>
-              {day && <p className="muted">Gate day: {day} (Pacific time).</p>}
-              <TierProgress items={list.items} />
-            </>
-          )}
-        </section>
-
-
+      <div className="pair below-home">
         <section>
           <h2>Latest gate submission</h2>
+          {data.team.tier >= 5 && <p>Every tier cleared.</p>}
           {latest ? (
             <p>
               Tier {latest.tier}, submitted {laDate(latest.createdAt)}:{" "}

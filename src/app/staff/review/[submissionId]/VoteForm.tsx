@@ -11,12 +11,14 @@ export function VoteForm({ submissionId }: { submissionId: string }) {
       <input type="hidden" name="submissionId" value={submissionId} />
       <fieldset>
         <legend>Your vote</legend>
-        <label className="radio">
-          <input type="radio" name="value" value="pass" defaultChecked /> Pass
-        </label>
-        <label className="radio">
-          <input type="radio" name="value" value="sprint_again" /> Sprint again
-        </label>
+        <div className="choices">
+          <label className="radio choice">
+            <input type="radio" name="value" value="pass" defaultChecked /> Pass
+          </label>
+          <label className="radio choice">
+            <input type="radio" name="value" value="sprint_again" /> Sprint again
+          </label>
+        </div>
       </fieldset>
       <label>
         Reasons (required)
@@ -44,7 +46,7 @@ export function RecomputeForm({ submissionId }: { submissionId: string }) {
           {state.message}
         </p>
       )}
-      <button type="submit" disabled={pending}>
+      <button type="submit" className="secondary" disabled={pending}>
         {pending ? "Working..." : "Recompute result"}
       </button>
     </form>

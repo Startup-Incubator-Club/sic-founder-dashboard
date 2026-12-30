@@ -1,20 +1,14 @@
-import Link from "next/link";
-import { signOut } from "@/app/login/actions";
+import { Shell } from "@/components/shell/Shell";
 import { requireStaffCtx } from "./guard";
 
 export const dynamic = "force-dynamic";
 
 export default async function StaffLayout({ children }: { children: React.ReactNode }) {
-  await requireStaffCtx();
+  const ctx = await requireStaffCtx();
+  const menu = [{ href: "/staff", label: "Cohort", under: ["/staff/founder/", "/staff/review/"] }];
   return (
-    <div className="page">
-      <nav className="nav">
-        <Link href="/staff">Cohort</Link>
-        <form action={signOut}>
-          <button type="submit" className="link">Sign out</button>
-        </form>
-      </nav>
+    <Shell home="/staff" groups={[ctx.role === "staff" ? [...menu, { href: "/staff/invite", label: "Invites" }] : menu]}>
       {children}
-    </div>
+    </Shell>
   );
 }

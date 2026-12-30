@@ -26,18 +26,28 @@ export default async function ExperimentsPage({
 
   return (
     <main>
-      <h1>Log an experiment</h1>
-      <ExperimentForm />
-      <h2>Open experiments</h2>
-      <ResultNotice show={recorded === "1"} />
-      {(data ?? []).length === 0 && <p className="muted">Nothing open right now.</p>}
-      {(data ?? []).map((e) => (
-        <section key={e.id as string} className="card">
-          <p><strong>{e.hypothesis as string}</strong></p>
-          <p className="muted">Pass bar: {(e.success_bar as string) ?? "not set"}</p>
-          <ResultForm experimentId={e.id as string} />
+      <h1>Experiments</h1>
+      <div className="pair">
+        <section>
+          <h2>Log an experiment</h2>
+          <ExperimentForm />
         </section>
-      ))}
+        <section>
+          <h2>Open experiments</h2>
+          <ResultNotice show={recorded === "1"} />
+          {(data ?? []).length === 0 && <p className="muted">Nothing open right now.</p>}
+          {(data ?? []).map((e) => (
+            <article key={e.id as string} className="card">
+              <p><strong>{e.hypothesis as string}</strong></p>
+              <p className="muted">Pass bar: {(e.success_bar as string) ?? "not set"}</p>
+              <details>
+                <summary>Record the result</summary>
+                <ResultForm experimentId={e.id as string} />
+              </details>
+            </article>
+          ))}
+        </section>
+      </div>
     </main>
   );
 }

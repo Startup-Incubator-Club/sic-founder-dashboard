@@ -18,25 +18,26 @@ export default async function CohortPage() {
   const rows = await cohortRows(ctx);
   return (
     <main>
-      <h1>Cohort</h1>
-      {ctx.role === "staff" && (
-        <p>
-          <Link href="/staff/invite">Invite people and create teams</Link>
-        </p>
-      )}
+      <div className="page-head">
+        <h1>Cohort</h1>
+        {ctx.role === "staff" && <Link href="/staff/invite">Invite people and create teams</Link>}
+      </div>
       <p className="muted">Reading a team here is written to its access log, which the founders can see.</p>
       {isStaffLike(ctx.role) && <MeetingList rows={rows} mode={bookingMode(process.env.KESHIF_BOOKING_RELEASE)} />}
+      <h2>Teams</h2>
       {rows.length === 0 && <p className="muted">No teams are visible to you.</p>}
       {rows.map((r) => (
-        <article key={r.teamId} className="card">
+        <article key={r.teamId} className="team">
           <p>
             <Link href={`/staff/founder/${r.teamId}`}>
               <strong>{r.name}</strong>
             </Link>{" "}
             <span className="muted">Tier {r.tier}</span>
           </p>
-          <p>{RISK[r.risk]}</p>
-          <p className="muted">Interviews in the latest week: {r.pace}</p>
+          <div>
+            <p className="risk" data-risk={r.risk}>{RISK[r.risk]}</p>
+            <p className="muted">Interviews in the latest week: {r.pace}</p>
+          </div>
           {r.nextGate ? (
             <p className="muted">
               Next gate: {r.nextGate}.{" "}
