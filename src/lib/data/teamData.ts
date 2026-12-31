@@ -19,17 +19,16 @@ function rows<T>(res: { data: unknown; error: { message: string } | null }, what
 
 /** Server-only loader. No audit. Background jobs call it with adminClient(). */
 export async function loadTeamData(db: SupabaseClient, teamId: string): Promise<TeamData> {
-  const teamRes = await db.from("teams").select("*").eq("id", teamId).maybeSingle();
-  if (teamRes.error) throw new Error(`Could not read team: ${teamRes.error.message}`);
-  if (!teamRes.data) throw new Error(`Team ${teamId} not found`);
-
-  const [interviews, experiments, metrics, decisions, spend] = await Promise.all([
+  const [teamRes, interviews, experiments, metrics, decisions, spend] = await Promise.all([
+    db.from("teams").select("*").eq("id", teamId).maybeSingle(),
     db.from("interviews").select("*").eq("team_id", teamId).order("held_on"),
     db.from("experiments").select("*").eq("team_id", teamId).order("created_at"),
     db.from("metric_points").select("*").eq("team_id", teamId).order("period_start"),
     db.from("decisions").select("*").eq("team_id", teamId).order("created_at"),
     db.from("spend_entries").select("*").eq("team_id", teamId),
   ]);
+  if (teamRes.error) throw new Error(`Could not read team: ${teamRes.error.message}`);
+  if (!teamRes.data) throw new Error(`Team ${teamId} not found`);
 
   return {
     team: teamRes.data as Team,

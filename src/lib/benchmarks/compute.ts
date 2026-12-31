@@ -17,6 +17,9 @@ export type BenchmarkMetric = {
   n: number;
 };
 
+/** One metric across the OTHER teams: aggregates only, so it may be cached. */
+export type CohortMedian = Omit<BenchmarkMetric, "yours">;
+
 export type Benchmarks = { available: false } | { available: true; metrics: BenchmarkMetric[] };
 
 /** Fewest OTHER teams with data before a metric's median is shown. */
@@ -86,43 +89,47 @@ function round(x: number, places: number): number {
   return Math.round(x * f) / f;
 }
 
+const METRICS: { key: BenchmarkKey; fn: (d: TeamData, now: Date) => number | null; places: number }[] = [
+  { key: "interviewsPerWeek", fn: interviewsPerWeek, places: 1 },
+  { key: "experimentsPerMonth", fn: experimentsPerMonth, places: 1 },
+  { key: "funnelConversion", fn: funnelConversion, places: 2 },
+  { key: "spendPerExperiment", fn: spendPerExperiment, places: 1 },
+];
+
 /**
- * Cohort medians over the OTHER teams only. The requesting team is left out so a founder can
+ * Cohort medians. Pass the OTHER teams only: the requesting team is left out so a founder can
  * never back out another team's value from a median that includes their own. Returns aggregates
  * only: no team ids, no per-team values, never min or max.
  */
-export function computeBenchmarks(
-  cohort: TeamData[],
-  forTeamId: string,
-  now: Date = new Date(),
-): Benchmarks {
-  const mine = cohort.find((t) => t.team.id === forTeamId);
-  const others = cohort.filter((t) => t.team.id !== forTeamId);
-
-  const defs: { key: BenchmarkKey; fn: (d: TeamData) => number | null; places: number }[] = [
-    { key: "interviewsPerWeek", fn: (d) => interviewsPerWeek(d, now), places: 1 },
-    { key: "experimentsPerMonth", fn: (d) => experimentsPerMonth(d, now), places: 1 },
-    { key: "funnelConversion", fn: funnelConversion, places: 2 },
-    { key: "spendPerExperiment", fn: spendPerExperiment, places: 1 },
-  ];
-
-  const metrics: BenchmarkMetric[] = [];
-  for (const { key, fn, places } of defs) {
+export function cohortMedians(others: TeamData[], now: Date = new Date()): CohortMedian[] {
+  const medians: CohortMedian[] = [];
+  for (const { key, fn, places } of METRICS) {
     const values = others
-      .map(fn)
+      .map((d) => fn(d, now))
       .filter((v): v is number => v !== null)
       .sort((a, b) => a - b);
     if (values.length < MIN_FOR_MEDIAN) continue;
     const spread = values.length >= MIN_FOR_SPREAD;
-    const yours = mine ? fn(mine) : null;
-    metrics.push({
+    medians.push({
       key,
-      yours: yours === null ? null : round(yours, places),
       median: round(quantile(values, 0.5), places),
       p25: spread ? round(quantile(values, 0.25), places) : null,
       p75: spread ? round(quantile(values, 0.75), places) : null,
       n: values.length,
     });
   }
-  return metrics.length === 0 ? { available: false } : { available: true, metrics };
+  return medians;
+}
+
+/** Puts the founder's own numbers, always computed fresh, next to the cohort medians. */
+export function withYours(medians: CohortMedian[], mine: TeamData, now: Date = new Date()): Benchmarks {
+  if (medians.length === 0) return { available: false };
+  return {
+    available: true,
+    metrics: medians.map((m) => {
+      const { fn, places } = METRICS.find((d) => d.key === m.key)!;
+      const yours = fn(mine, now);
+      return { ...m, yours: yours === null ? null : round(yours, places) };
+    }),
+  };
 }

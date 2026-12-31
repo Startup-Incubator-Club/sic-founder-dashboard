@@ -7,13 +7,13 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 - [ ] Create the Supabase project on the Free plan. It stays on Free: nightly backups replace Pro (`docs/backup-restore.md`). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
 - [ ] `npx supabase db push` (applies migrations 0001 to 0022; this CLI version needs `--remote`, or it targets local Supabase).
-- [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
+- [ ] Supabase region: the live project is in us-east-1. If it is ever recreated, any region works as long as Vercel's functions run next to it (below).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
 - [ ] Verify hosted Auth email OTP expiry is 3600 seconds (Authentication, Sign In / Providers, Email). The emails promise "1 hour".
 - [ ] Create the Vercel project from the GitHub repo (Hobby plan).
 - [ ] Set the Vercel project's Node.js version to 24.x (Project Settings, Build and Deployment). `package.json` also pins `engines.node` to 24.x.
-- [ ] Set the Vercel function region to match Supabase: Project Settings, Functions, Region, a us-west region (the default is `iad1`).
+- [ ] Keep the Vercel function region on `iad1` (the default), next to Supabase in us-east-1: Project Settings, Functions, Region. Every page makes several Supabase calls, so moving only one of the two would slow every page down.
 - [ ] Set every env var from `.env.example` in Vercel (never in git). Scope: set every secret and mode variable for **Production only**. Preview deployments get none of `EMAIL_MODE`, `CRON_SECRET`, `SITE_URL` or the keys, so a preview fails loudly instead of emailing links that point at the production host:
   - [ ] `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
   - [ ] `EMAIL_MODE=real` (deployed sites refuse to send anything else)

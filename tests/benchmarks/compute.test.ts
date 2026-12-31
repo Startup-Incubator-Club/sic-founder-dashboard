@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { computeBenchmarks } from "@/lib/benchmarks/compute";
+import { cohortMedians, withYours } from "@/lib/benchmarks/compute";
 import type { TeamData } from "@/lib/data/types";
+
+/** As the home page does it: medians of the other teams, then the founder's own numbers. */
+const computeBenchmarks = (cohort: TeamData[], me: string, now: Date) =>
+  withYours(cohortMedians(cohort.filter((t) => t.team.id !== me), now), cohort.find((t) => t.team.id === me)!, now);
 
 const NOW = new Date("2027-03-01T00:00:00Z");
 
@@ -67,6 +71,15 @@ describe("computeBenchmarks", () => {
     expect(json).not.toContain("Secret");
     // per-team values 1.75, 2.25, 2.75, 3.25 must not appear (median 2.5 is fine)
     for (const v of ["1.75", "2.25", "2.75", "3.25"]) expect(json).not.toContain(v);
+  });
+
+  it("the founder's own number is live: the same medians with a new interview give a new value", () => {
+    const medians = cohortMedians([team("b", 4), team("c", 8), team("d", 12), team("e", 16)], NOW);
+    const yours = (n: number) => {
+      const r = withYours(medians, team("me", n), NOW);
+      return r.available ? r.metrics[0].yours : undefined;
+    };
+    expect([yours(4), yours(8)]).toEqual([1, 2]);
   });
 
   it("a team with no data gets yours null, not zero", () => {

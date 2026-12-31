@@ -38,7 +38,8 @@ const dataCollection = {
 export const sharedOptions = {
   dsn: SENTRY_DSN,
   environment: sentryEnvironment,
-  tracesSampleRate: sentryEnvironment === "production" ? 0.1 : 1,
+  // Every page load is timed, while the pilot is small. Lower it if Sentry's span quota fills up.
+  tracesSampleRate: 1,
   dataCollection,
   beforeSend: (event: ErrorEvent): ErrorEvent => scrubDeep(event),
   beforeSendSpan: <T>(span: T): T => scrubDeep(span),

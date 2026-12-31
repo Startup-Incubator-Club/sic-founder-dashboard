@@ -15,8 +15,8 @@ describe("Sentry options", () => {
     expect((await load("preview")).sentryOn).toBe(true);
   });
 
-  it("samples a tenth of traces in production and all of them elsewhere", async () => {
-    expect((await load("production")).sharedOptions.tracesSampleRate).toBe(0.1);
+  it("traces every page load, in production too, while there are few users", async () => {
+    expect((await load("production")).sharedOptions.tracesSampleRate).toBe(1);
     expect((await load("development")).sharedOptions.tracesSampleRate).toBe(1);
   });
 
