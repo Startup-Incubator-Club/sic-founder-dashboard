@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { HomeView } from "@/components/home/HomeView";
-import { benchmarksFor } from "@/lib/benchmarks/load";
+import { withYours } from "@/lib/benchmarks/compute";
+import { mediansFor } from "@/lib/benchmarks/load";
 import { GithubWeekly } from "@/components/github/GithubWeekly";
 import { githubLastActiveOn, githubWeeksForFounder } from "@/lib/data/github";
 import { getTeamData } from "@/lib/data/teamData";
@@ -21,29 +22,33 @@ export default async function HomePage() {
   if (!ctx) redirect("/login");
   const teamId = await founderTeamId(ctx);
   if (!teamId) redirect("/login");
-  const data = await getTeamData(ctx, teamId);
-
-  // Benchmarks are optional: a failure here must not take the home page down.
-  const benchmarks = await benchmarksFor(teamId).catch((e) => {
-    console.error("benchmarks failed:", e instanceof Error ? e.message : e);
-    return undefined;
-  });
-  // Signals are optional here too: a failure must not take the home page down.
-  // Built from the live merge, as on /gate, so the notice says which signals are on SIC's
-  // list already and which join it at 6 AM.
   const now = new Date();
-  const signals = await Promise.all([
-    activeNudges(ctx.db, [teamId]),
-    openSubmissionTeams(ctx.db, [teamId]),
-    githubLastActiveOn(ctx.db, teamId),
-  ])
-    .then(([nudges, open, githubLast]) =>
-      mergeLive(computeSignals({ ...data, githubLastActiveOn: githubLast }, now, open.has(teamId), GATE_DAYS, meetingRequestedAt(nudges)), nudges, now),
-    )
-    .catch((e) => {
-      console.error("signals failed:", e instanceof Error ? e.message : e);
-      return [];
-    });
+  const own = getTeamData(ctx, teamId);
+  // Everything else is optional: a failure there must not take the home page down.
+  const optional = (what: string) => (e: unknown) => {
+    console.error(`${what} failed:`, e instanceof Error ? e.message : e);
+    return undefined;
+  };
+  const [data, benchmarks, signals = [], githubWeeks] = await Promise.all([
+    own,
+    Promise.all([own, mediansFor(teamId)])
+      .then(([mine, medians]) => withYours(medians, mine, now))
+      .catch(optional("benchmarks")),
+    // Built from the live merge, as on /gate, so the notice says which signals are on SIC's
+    // list already and which join it at 6 AM.
+    Promise.all([
+      own,
+      activeNudges(ctx.db, [teamId]),
+      openSubmissionTeams(ctx.db, [teamId]),
+      githubLastActiveOn(ctx.db, teamId),
+    ])
+      .then(([mine, nudges, open, githubLast]) =>
+        mergeLive(computeSignals({ ...mine, githubLastActiveOn: githubLast }, now, open.has(teamId), GATE_DAYS, meetingRequestedAt(nudges)), nudges, now),
+      )
+      .catch(optional("signals")),
+    // GitHub weekly numbers, only while GitHub is connected.
+    githubWeeksForFounder(ctx, teamId, now).catch(optional("github counts")),
+  ]);
   const home = (
     <HomeView
       benchmarks={benchmarks}
@@ -55,11 +60,6 @@ export default async function HomePage() {
         .map((e) => ({ id: e.id, hypothesis: e.hypothesis, status: e.status }))}
     />
   );
-  // GitHub weekly numbers, only while GitHub is connected. Optional: a failure must not take home down.
-  const githubWeeks = await githubWeeksForFounder(ctx, teamId, now).catch((e) => {
-    console.error("github counts failed:", e instanceof Error ? e.message : e);
-    return null;
-  });
   const github = githubWeeks ? <GithubWeekly weeks={githubWeeks} audience="founder" /> : null;
   if (signals.length === 0 && !github) return home;
   // HomeView is shared with the staff founder page, so the notice sits outside it.

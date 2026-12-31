@@ -6,7 +6,7 @@ Background: `docs/superpowers/specs/2026-12-15-founder-dashboard-design.md` (wha
 
 ## Stack
 
-Next.js 15 (App Router) with TypeScript, Supabase (Postgres, row-level security, Auth), Zod, Recharts, and Resend for email. Node 24. Vitest with Testing Library for tests.
+Next.js 15 (App Router) with TypeScript, Supabase (Postgres, row-level security, Auth), Zod, and Resend for email. Node 24. Vitest with Testing Library for tests.
 
 ## Run it locally
 
@@ -40,6 +40,7 @@ npm run lint && npm run typecheck && npm test && npm run build
 - `src/app/api/cron/daily/`: the daily meeting-signal sync and staff digest. `vercel.json` schedules it (`daily-signals`).
 - `src/lib/data/`: `Ctx`, row types, `loadTeamData` / `getTeamData` / `auditRead`.
 - `src/lib/supabase/`: `serverClient()` / `getCtx()` (user-scoped) and `adminClient()` (service role).
+- `src/lib/benchmarks/`: the cohort medians on founder home. `load.ts` keeps them in Next's cache and refreshes them after ten minutes (the first visit after that still gets the old ones); it may hold aggregates only, never a team's rows, name or own value. The founder's own numbers are added fresh.
 - `src/lib/secrets.ts`: AES-256-GCM for stored keys (`SECRETS_ENCRYPTION_KEY`).
 - `src/lib/prep/`: the sprint-circle summary on `/prep`, pulled from the latest logged rows by plain code.
 - `src/lib/gates/`: tiers, checklist, submission, votes and tallying.
@@ -74,5 +75,6 @@ npm run lint && npm run typecheck && npm test && npm run build
 - **Never run `npm run seed` against a hosted database.** `--allow-remote` requires `SEED_PASSWORD`.
 - **Costs:** free tiers throughout (design doc 2026-12-24). Check with James before adding anything paid.
 - **Dates** are San Diego time: use the helpers in `src/lib/dates.ts` rather than raw UTC dates.
+- **Speed:** every database call that waits for another one adds to the page's load time, so start reads that don't depend on each other together (`Promise.all`). A new folder of pages needs its own `loading.tsx`, below the layout that checks who may see it (`tests/speed/`).
 - **Mobile:** founders use phones. Check new pages at 390 px wide.
 - **Known risks:** the GitHub App was merged without a code review. `docs/known-risks.md` lists what to check before switching it on in production.

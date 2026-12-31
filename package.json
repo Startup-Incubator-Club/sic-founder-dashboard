@@ -21,7 +21,6 @@
     "papaparse": "^5.7.2",
     "react": "19.1.0",
     "react-dom": "19.1.0",
-    "recharts": "^3.11.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {

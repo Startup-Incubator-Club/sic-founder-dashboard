@@ -8,7 +8,8 @@ import { submitForGate } from "@/lib/gates/submit";
 import { adminClient, asUser, createTestUser } from "../db/helpers";
 
 vi.mock("@/lib/supabase/server", () => ({ getCtx: vi.fn(), serverClient: vi.fn() }));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// The home page keeps the cohort medians in Next's cache, which only exists in a running server.
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: (fn: unknown) => fn }));
 vi.mock("next/server", () => ({ after: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {

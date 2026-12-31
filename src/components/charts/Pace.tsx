@@ -1,48 +1,59 @@
-"use client";
+/** Lines above the 0 line. */
+const STEPS = 4;
+/** Most dates that fit under the chart on a phone. */
+const MAX_LABELS = 7;
 
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-
-const TICK = { fill: "var(--muted)", fontSize: 12, fontFamily: "var(--mono)" };
 /** "2026-12-14" as "12/14". */
 const short = (w: string) => `${Number(w.slice(5, 7))}/${Number(w.slice(8, 10))}`;
 
+/**
+ * Interviews per week as a line. Plain SVG and CSS, hover tips included, so it adds nothing to the
+ * page's JavaScript. Positions are percentages: the SVG stretches to the page, the text doesn't.
+ */
 export function Pace({ data }: { data: { week: string; count: number }[] }) {
   if (data.length === 0) {
     return <p className="muted">No interviews logged yet. Each one you log adds a point here.</p>;
   }
+  const last = data.length - 1;
+  const step = Math.max(1, Math.ceil(Math.max(...data.map((d) => d.count)) / STEPS));
+  const x = (i: number) => (last === 0 ? 50 : (i / last) * 100);
+  const y = (count: number) => 100 - (count / (step * STEPS)) * 100;
+  const every = Math.ceil(data.length / MAX_LABELS);
+  /** Hovering anywhere nearer to week i than to its neighbours shows week i. */
+  const from = (i: number) => (i === 0 ? 0 : (x(i - 1) + x(i)) / 2);
+  const to = (i: number) => (i === last ? 100 : (x(i) + x(i + 1)) / 2);
+
   return (
     <div>
-      <div style={{ width: "100%", height: 180 }} aria-hidden="true">
-        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 180 }}>
-          <LineChart data={data} margin={{ left: 0, right: 24, top: 8 }}>
-            <CartesianGrid vertical={false} stroke="var(--line)" />
-            <XAxis dataKey="week" tickFormatter={short} tick={TICK} tickLine={false} tickMargin={8} axisLine={{ stroke: "var(--line-strong)" }} minTickGap={18} />
-            <YAxis allowDecimals={false} width={26} tick={TICK} tickLine={false} axisLine={false} />
-            <Tooltip
-              isAnimationActive={false}
-              cursor={{ stroke: "var(--line-strong)" }}
-              labelFormatter={(w) => `Week of ${short(String(w))}`}
-              contentStyle={{ background: "var(--raised)", border: "1px solid var(--line-strong)", borderRadius: 4, fontSize: 13 }}
-              labelStyle={{ color: "var(--muted)" }}
-              itemStyle={{ color: "var(--text)" }}
-            />
-            <Line
-              dataKey="count"
-              name="Interviews"
-              stroke="var(--orange)"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              dot={false}
-              activeDot={{ r: 5, fill: "var(--orange)", stroke: "var(--bg)", strokeWidth: 2 }}
-              isAnimationActive={false}
-            />
-          </LineChart>
-        </ResponsiveContainer>
+      <div className="pace" aria-hidden="true">
+        {Array.from({ length: STEPS + 1 }, (_, n) => (
+          <span key={n} className="pace-grid" style={{ top: `${y(n * step)}%` }}>
+            <span>{n * step}</span>
+          </span>
+        ))}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+          <polyline points={data.map((d, i) => `${x(i)},${y(d.count)}`).join(" ")} vectorEffect="non-scaling-stroke" />
+        </svg>
+        {data.map((d, i) => (
+          <div key={d.week}>
+            <span className="pace-hit" style={{ left: `${from(i)}%`, width: `${to(i) - from(i)}%` }} />
+            <span className="pace-mark" data-only={last === 0 || undefined} data-side={x(i) > 50 ? "left" : "right"} style={{ left: `${x(i)}%` }}>
+              <i style={{ top: `${y(d.count)}%` }} />
+              <span className="pace-tip">
+                <span className="muted">Week of {short(d.week)}</span>
+                <span>Interviews: {d.count}</span>
+              </span>
+            </span>
+            {(last - i) % every === 0 && (
+              <span className="pace-label" style={{ left: `${x(i)}%` }}>
+                {short(d.week)}
+              </span>
+            )}
+          </div>
+        ))}
       </div>
       <p className="muted small">
-        Interviews per week (weeks start Monday). Latest week, {data[data.length - 1].week}:{" "}
-        {data[data.length - 1].count}.
+        Interviews per week (weeks start Monday). Latest week, {data[last].week}: {data[last].count}.
       </p>
     </div>
   );
