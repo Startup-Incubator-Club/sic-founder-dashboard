@@ -16,11 +16,13 @@ export async function requestSignInLink(rawEmail: string, next: string | null = 
   if (!email) return GENERIC_LINK_MESSAGE;
   try {
     const admin = adminClient();
-    const { data } = await admin
+    const { data, error } = await admin
       .from("profiles")
       .select("id, last_link_sent_at")
       .eq("email", email)
       .maybeSingle();
+    // Not the same as "not on the list": without this, a database problem looks like a stranger's email.
+    if (error) throw new Error(`profile lookup failed: ${error.code}`);
     const last = data?.last_link_sent_at ? new Date(data.last_link_sent_at).getTime() : 0;
     // Inside the cooldown the earlier link is still valid: send nothing new.
     if (data && Date.now() - last >= LINK_COOLDOWN_MS) {
@@ -30,7 +32,8 @@ export async function requestSignInLink(rawEmail: string, next: string | null = 
         subject: "Your SIC sign-in link",
         text: `Use this link to sign in to the SIC founder dashboard:\n\n${url}\n\nIf you did not ask for it, ignore this email.\n\n${expiryNote()}`,
       });
-      await admin.from("profiles").update({ last_link_sent_at: new Date().toISOString() }).eq("id", data.id);
+      const saved = await admin.from("profiles").update({ last_link_sent_at: new Date().toISOString() }).eq("id", data.id);
+      if (saved.error) throw new Error(`cooldown not saved: ${saved.error.code}`);
     }
   } catch (e) {
     // Never tell the caller which step failed: that would leak who is on the list.
