@@ -6,7 +6,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 
 - [ ] Create the Supabase project on the Free plan. It stays on Free: nightly backups replace Pro (`docs/backup-restore.md`). Note the project ref, URL, anon key and service-role key.
 - [ ] `npx supabase link --project-ref <ref>`
-- [ ] `npx supabase db push` (applies migrations 0001 to 0020).
+- [ ] `npx supabase db push` (applies migrations 0001 to 0022; this CLI version needs `--remote`, or it targets local Supabase).
 - [ ] Pick a us-west Supabase region when creating the project (San Diego users, and the home page makes many sequential Supabase calls).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
