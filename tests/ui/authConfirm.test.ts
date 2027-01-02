@@ -60,15 +60,23 @@ describe("/auth/confirm", () => {
     const token = await freshToken();
     await GET(new NextRequest(`${BASE}/auth/confirm?token_hash=${token}&type=magiclink`));
     const res = await POST(postReq({ token_hash: token, type: "magiclink" }));
-    expect(res.headers.get("location")).toBe(`${BASE}/`);
+    expect(res.headers.get("location")).toBe(`${BASE}/password`);
   });
 
-  it("POST with a valid token signs in and redirects to /", async () => {
+  it("POST with a valid token signs in and opens the password page", async () => {
     vi.stubEnv("SITE_URL", "");
     const token = await freshToken();
     const res = await POST(postReq({ token_hash: token, type: "magiclink" }));
     expect(res.status).toBe(303);
-    expect(res.headers.get("location")).toBe(`${BASE}/`);
+    expect(res.headers.get("location")).toBe(`${BASE}/password`);
+  });
+
+  it("a new invite lands on choosing its first password", async () => {
+    const email = `invite-${Date.now()}@test.local`;
+    const { data, error } = await adminClient().auth.admin.generateLink({ type: "invite", email });
+    if (error || !data.properties?.hashed_token) throw new Error("generateLink failed");
+    const res = await POST(postReq({ token_hash: data.properties.hashed_token, type: "invite" }));
+    expect(res.headers.get("location")).toBe(`${BASE}/password?first=1`);
   });
 
   it("POST with a used or bad token redirects to /login?error=link", async () => {
@@ -96,11 +104,11 @@ describe("/auth/confirm", () => {
     expect(bad).not.toContain('name="next"');
   });
 
-  it("POST returns to a safe next after verifying, and to / for an unsafe one", async () => {
+  it("POST returns to a safe next after verifying, and to the password page for an unsafe one", async () => {
     const next = "/oauth/consent?authorization_id=abc";
     const res = await POST(postReq({ token_hash: await freshToken(), type: "magiclink", next }));
     expect(res.headers.get("location")).toBe(`${BASE}${next}`);
     const res2 = await POST(postReq({ token_hash: await freshToken(), type: "magiclink", next: "https://evil.test/" }));
-    expect(res2.headers.get("location")).toBe(`${BASE}/`);
+    expect(res2.headers.get("location")).toBe(`${BASE}/password`);
   });
 });

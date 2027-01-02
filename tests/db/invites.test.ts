@@ -254,7 +254,7 @@ describe("sign-in links", () => {
     await inviteUser(await ctxFor(staff.id), "fresh@test.local", "reviewer");
     for (const [mail] of send.mock.calls) {
       expect(mail.text).toContain("expires in 1 hour");
-      expect(mail.text).toContain('"Email me a sign-in link"');
+      expect(mail.text).toContain('"Email me a link"');
       expect(mail.text).toContain("http://localhost:3000/login");
     }
     expect(send).toHaveBeenCalledTimes(2);

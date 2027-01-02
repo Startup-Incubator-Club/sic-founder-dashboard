@@ -14,9 +14,12 @@ export function Shell({ home, groups, children }: { home: string; groups: NavIte
           SIC
         </Link>
         <Nav groups={groups}>
-          <form action={signOut}>
-            <button type="submit" className="link">Sign out</button>
-          </form>
+          <div className="nav-end">
+            <Link href="/password">Password</Link>
+            <form action={signOut}>
+              <button type="submit" className="link">Sign out</button>
+            </form>
+          </div>
         </Nav>
       </header>
       <div className="content" id="content" tabIndex={-1}>

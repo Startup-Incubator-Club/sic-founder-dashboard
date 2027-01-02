@@ -65,3 +65,12 @@ Minor, not fixed:
 - It trusts the visitor IP headers Vercel sets. Hosted anywhere else, those headers can be spoofed and the per-IP limit is weaker (the per-email limit still holds).
 - It covers the dashboard's own sign-in. Calls straight to Supabase Auth's API with the public key are limited by Supabase itself, by real IP.
 - It fails closed: if migration 0021 isn't applied on the hosted project, nobody can sign in. Push migrations before deploying this.
+
+## Passwords (2027-01-02)
+
+People sign in with an email and password; an emailed link sets the first one or replaces a forgotten one (`/password`, `src/lib/auth/password.ts`).
+
+- Anyone who can read a person's email can get into their account, as before: the emailed link is the way back in. There is no second factor yet.
+- Someone who knows a founder's email can lock password sign-in for it for 15 minutes with 5 wrong tries. An emailed link still works meanwhile; it is counted separately.
+- The leak check (Have I Been Pwned) lets a password through when the service can't be reached.
+- Supabase, not our code, ends other sessions on a change and stops connected AI apps changing a password or email. `tests/db/password.test.ts` checks both.

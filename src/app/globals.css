@@ -45,7 +45,7 @@ a:hover { text-decoration-thickness: 2px; }
 .nav a { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: 4px; font: 0.87rem var(--mono); color: var(--muted); text-decoration: none; }
 .nav a:hover { color: var(--text); background: var(--surface); }
 .nav a[aria-current="page"] { color: var(--text); background: var(--raised); }
-.nav form { margin-top: auto; }
+.nav-end { margin-top: auto; }
 .nav button.link { padding: 0 10px; min-height: 36px; font: 0.87rem var(--mono); color: var(--muted); text-decoration: none; }
 .nav button.link:hover { color: var(--text); }
 .menu-button { display: none; }
@@ -57,7 +57,8 @@ a:hover { text-decoration-thickness: 2px; }
 .page { max-width: 640px; margin: 0 auto; padding: 48px 24px; }
 .auth { max-width: 408px; padding-top: clamp(40px, 12vh, 120px); }
 .auth h1 { margin-bottom: 0.25rem; }
-.auth h2 { margin-top: 2.25rem; padding-top: 1.75rem; border-top: 1px solid var(--line); }
+.auth .alt { margin-top: 1.25rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+.auth .alt p { margin-top: 0; }
 .auth-bulb { display: inline-block; margin-bottom: 28px; }
 .auth .form { margin-top: 1.5rem; }
 
@@ -68,6 +69,11 @@ a:hover { text-decoration-thickness: 2px; }
 /* ---- forms ---- */
 .form { display: flex; flex-direction: column; gap: 18px; }
 .form label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 0.92rem; }
+.password-field { display: flex; flex-direction: column; gap: 6px; }
+.password-box { position: relative; }
+.password-box input { padding-right: 72px; }
+.password-box button.link { position: absolute; inset: 0 0 0 auto; padding: 0 14px; font-size: 0.85rem; color: var(--muted); text-decoration: none; }
+.password-box button.link:hover { color: var(--text); }
 .form .hint { font-weight: 400; color: var(--muted); font-size: 0.85rem; }
 input, textarea, select { font: 400 1rem/1.5 var(--sans); padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 4px; width: 100%; color: var(--text); background: var(--surface); }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
@@ -95,7 +101,7 @@ button.secondary, .menu-button { background: transparent; color: var(--text); bo
 button.secondary:hover, .menu-button:hover { background: var(--raised); }
 button.link { background: none; color: var(--text); padding: 8px 0; border: 0; text-decoration: underline; text-decoration-color: var(--orange); text-underline-offset: 4px; }
 .content .form > button[type="submit"], .auth .form > button { align-self: flex-start; }
-.auth .form > button { width: 100%; }
+.auth .form > button, .auth .alt > button { width: 100%; }
 .actions, .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .actions .form { margin: 0; }
 

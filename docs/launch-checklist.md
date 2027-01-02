@@ -10,6 +10,7 @@ Everything here is run by a person. Nothing in the repo deploys itself.
 - [ ] Supabase region: the live project is in us-east-1. If it is ever recreated, any region works as long as Vercel's functions run next to it (below).
 - [ ] Disable public signups on the hosted project with the dashboard toggle only: Authentication, Sign In / Providers, turn off "Allow new users to sign up". Do not run `supabase config push`: it would push the local auth config (`site_url` 127.0.0.1, password length, rate limits) to the hosted project.
 - [ ] Verify signups are closed: an anon `signUp` call against the hosted project must fail.
+- [ ] Set the hosted minimum password length to 12 (same page, Email). The dashboard already asks for 12; this covers calls straight to Supabase.
 - [ ] Verify hosted Auth email OTP expiry is 3600 seconds (Authentication, Sign In / Providers, Email). The emails promise "1 hour".
 - [ ] Create the Vercel project from the GitHub repo (Hobby plan).
 - [ ] Set the Vercel project's Node.js version to 24.x (Project Settings, Build and Deployment). `package.json` also pins `engines.node` to 24.x.
@@ -91,7 +92,8 @@ Supabase's OAuth 2.1 server is in public beta (free during the beta). If it chan
 
 | Route | Role |
 | --- | --- |
-| `/login` | Password sign-in, and "Email me a sign-in link" (10 minute cooldown per email) |
+| `/login` | Email and password, and "Email me a link" (10 minute cooldown per email) |
+| `/password` | Choose, set or change your password. Emailed links land here |
 | `/auth/confirm` | Verifies emailed links (invite and sign-in; links expire in 1 hour) |
 | `/consent` | Founder consent screen |
 | `/` | Founder home: decisions, signals and GitHub counts (while connected) |

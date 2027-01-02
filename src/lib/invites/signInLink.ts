@@ -5,7 +5,7 @@ import { expiryNote, generateConfirmLink } from "./links";
 /** A listed email gets at most one self-service link per this long. */
 export const LINK_COOLDOWN_MS = 10 * 60 * 1000;
 
-export const GENERIC_LINK_MESSAGE = "If that email is on the list, a sign-in link is on its way.";
+export const GENERIC_LINK_MESSAGE = "If that email is on the list, a link is on its way. We send one every 10 minutes at most.";
 
 /**
  * Emails a sign-in link only when a profile with that email exists. The answer is the same
@@ -30,7 +30,7 @@ export async function requestSignInLink(rawEmail: string, next: string | null = 
       await sendEmail({
         to: email,
         subject: "Your SIC sign-in link",
-        text: `Use this link to sign in to the SIC founder dashboard:\n\n${url}\n\nIf you did not ask for it, ignore this email.\n\n${expiryNote()}`,
+        text: `Use this link to sign in to the SIC founder dashboard. You can set a password once you are in:\n\n${url}\n\nIf you did not ask for it, ignore this email.\n\n${expiryNote()}`,
       });
       const saved = await admin.from("profiles").update({ last_link_sent_at: new Date().toISOString() }).eq("id", data.id);
       if (saved.error) throw new Error(`cooldown not saved: ${saved.error.code}`);
