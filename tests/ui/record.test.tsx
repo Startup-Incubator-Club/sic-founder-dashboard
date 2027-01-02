@@ -41,14 +41,15 @@ vi.mock("@/app/(founder)/(gated)/record/pending", () => ({
   }),
 }));
 const refresh = vi.fn();
+const replace = vi.fn();
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
     throw new Error(`REDIRECT:${to}`);
   },
-  useRouter: () => ({ refresh }),
+  useRouter: () => ({ refresh, replace }),
 }));
 
-import { startUploadAction, transcribeAction } from "@/app/(founder)/(gated)/record/actions";
+import { deleteAction, renameAction, startUploadAction, transcribeAction } from "@/app/(founder)/(gated)/record/actions";
 import RecordPage from "@/app/(founder)/(gated)/record/page";
 import { Recorder } from "@/app/(founder)/(gated)/record/Recorder";
 import { founderTeamId } from "@/app/(founder)/team";
@@ -95,8 +96,7 @@ const row = (over: Partial<RecordingRow>): RecordingRow => ({
   retryable: false,
   ...over,
 });
-const page = async (searchParams: Record<string, string> = {}) =>
-  render((await RecordPage({ searchParams: Promise.resolve(searchParams) })) as ReactElement);
+const page = async () => render((await RecordPage()) as ReactElement);
 
 beforeEach(() => {
   store.meta = null;
@@ -172,9 +172,174 @@ describe("/record page", () => {
     expect(screen.getAllByRole("button", { name: "Start an interview from this" })).toHaveLength(1);
     expect(screen.getByText(/linked to an interview/)).toBeTruthy();
   });
+
+  it("links each transcript to its own page instead of opening it here", async () => {
+    vi.mocked(listRecordings).mockResolvedValue([row({ id: "a" }), row({ id: "b", status: "uploading" })]);
+    const { container } = await page();
+    const links = screen.getAllByRole("link", { name: "Read transcript" });
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/record/a"]);
+    expect(container.querySelector(".transcript, details, summary")).toBeNull();
+  });
+});
+
+describe("renaming a recording", () => {
+  const title = () => screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+  const open = async (over: Partial<RecordingRow> = { title: "Coffee" }) => {
+    vi.mocked(listRecordings).mockResolvedValue([row({ id: "a", ...over })]);
+    await page();
+    await click(/^Rename/);
+  };
+  const key = async (k: string) => {
+    await act(async () => {
+      fireEvent.keyDown(title(), { key: k });
+    });
+  };
+  beforeEach(() => {
+    vi.mocked(renameAction).mockResolvedValue({ ok: true });
+  });
+
+  it("clicking the title edits it in place, and Enter saves it once", async () => {
+    await open();
+    expect(title().value).toBe("Coffee");
+    fireEvent.change(title(), { target: { value: "  Coffee with Dana " } });
+    await key("Enter");
+    expect(renameAction).toHaveBeenCalledTimes(1);
+    expect(renameAction).toHaveBeenCalledWith("a", "Coffee with Dana");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Rename/ }).textContent).toBe("Coffee with Dana");
+  });
+
+  it("clicking away saves too", async () => {
+    await open();
+    fireEvent.change(title(), { target: { value: "Lunch" } });
+    await act(async () => {
+      fireEvent.blur(title());
+    });
+    expect(renameAction).toHaveBeenCalledWith("a", "Lunch");
+  });
+
+  it("Escape puts the old title back", async () => {
+    await open();
+    fireEvent.change(title(), { target: { value: "Lunch" } });
+    await key("Escape");
+    expect(renameAction).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Rename/ }).textContent).toBe("Coffee");
+  });
+
+  it("an unchanged title is not sent", async () => {
+    await open();
+    await key("Enter");
+    expect(renameAction).not.toHaveBeenCalled();
+  });
+
+  it("an untitled recording shows its date and starts empty", async () => {
+    await open({ title: null });
+    expect(title().value).toBe("");
+    await key("Escape");
+    expect(screen.getByRole("button", { name: /^Rename/ }).textContent).toMatch(/Dec 23/);
+  });
+
+  it("keeps what was typed when saving fails", async () => {
+    vi.mocked(renameAction).mockRejectedValue(new TypeError("Failed to fetch"));
+    await open();
+    fireEvent.change(title(), { target: { value: "Lunch" } });
+    await key("Enter");
+    expect(title().value).toBe("Lunch");
+    expect(screen.getByRole("alert").textContent).toMatch(/connection/i);
+  });
+});
+
+describe("deleting a recording", () => {
+  const open = async () => {
+    vi.mocked(listRecordings).mockResolvedValue([row({ id: "a", title: "Coffee" })]);
+    await page();
+    await click("Delete Coffee");
+  };
+
+  it("asks once before deleting, then refreshes the list", async () => {
+    vi.mocked(deleteAction).mockResolvedValue({ ok: true });
+    await open();
+    expect(deleteAction).not.toHaveBeenCalled();
+    await click("Delete for good");
+    expect(deleteAction).toHaveBeenCalledWith("a");
+    expect(refresh).toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("Keep it changes nothing", async () => {
+    await open();
+    await click("Keep it");
+    expect(deleteAction).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Delete for good" })).toBeNull();
+  });
+
+  it("says so when deleting fails", async () => {
+    vi.mocked(deleteAction).mockResolvedValue({ ok: false, message: "That did not save. Please try again." });
+    await open();
+    await click("Delete for good");
+    expect(screen.getByRole("alert").textContent).toMatch(/try again/i);
+  });
 });
 
 describe("Recorder", () => {
+  const saveOne = async () => {
+    render(<Recorder />);
+    await click("● Record");
+    await click("■ Stop");
+    fireEvent.click(screen.getByRole("checkbox", { name: /agreed to be recorded/ }));
+    await click("Save recording");
+  };
+
+  it("'Transcript ready' goes away after 2 seconds", async () => {
+    vi.useFakeTimers();
+    await saveOne();
+    expect(screen.getByText("Transcript ready.")).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(1900);
+    });
+    expect(screen.getByText("Transcript ready.")).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(screen.queryByText("Transcript ready.")).toBeNull();
+  });
+
+  it("a failed transcript stays on screen", async () => {
+    vi.useFakeTimers();
+    vi.mocked(transcribeAction).mockResolvedValue({ ok: true, row: row({ id: "r9", status: "failed", error_code: "bad_key" }) });
+    await saveOne();
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByRole("alert").textContent).toMatch(/transcript did not work/);
+  });
+
+  it("shows moving bars while recording, and lets go of the sound when it stops", async () => {
+    const close = vi.fn(async () => {});
+    vi.stubGlobal("AudioContext", class {
+      sampleRate = 48_000;
+      createAnalyser = () => ({ frequencyBinCount: 512, context: { sampleRate: 48_000 }, getByteFrequencyData: () => {} });
+      createMediaStreamSource = () => ({ connect: () => {} });
+      resume = async () => {};
+      close = close;
+    });
+    const { container } = render(<Recorder />);
+    expect(container.querySelector(".voice")).toBeNull();
+    await click("● Record");
+    expect(container.querySelector(".voice")).toBeTruthy();
+    await click("■ Stop");
+    expect(container.querySelector(".voice")).toBeNull();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("still records where the browser can't measure sound", async () => {
+    vi.stubGlobal("AudioContext", undefined);
+    const { container } = render(<Recorder />);
+    await click("● Record");
+    expect(screen.getByRole("button", { name: "■ Stop" })).toBeTruthy();
+    expect(container.querySelector(".voice")).toBeNull();
+  });
+
   it("Save is disabled until the consent box is ticked", async () => {
     render(<Recorder />);
     await click("● Record");

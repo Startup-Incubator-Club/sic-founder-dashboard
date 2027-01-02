@@ -99,7 +99,8 @@ Supabase's OAuth 2.1 server is in public beta (free during the beta). If it chan
 | `/gate` | Founder gate submission (max duration 300 s), "What SIC sees about your team", the Keshif booking link and "Ask SIC for a meeting" |
 | `/prep` | Sprint prep: what you thought, ran, learned and decided, pulled from your latest experiment and decision (no model call) |
 | `/connections` | Founder connections: "Connect your AI" (connector URL, setup steps, connected apps with Revoke), Transcription (save, replace or remove the team's Deepgram key; never shown back), and connect or disconnect GitHub (versioned consent), status and the sync log |
-| `/record` | Founder recordings: record in the browser (consent tick, 60 minutes at most), transcripts (founders only), Retry, title, link to an interview, delete. The Record button shows only with `TRANSCRIBE_MODE` on and a team Deepgram key (max duration 300 s) |
+| `/record` | Founder recordings: record in the browser (consent tick, 60 minutes at most), Retry, rename by clicking the title, delete. The Record button shows only with `TRANSCRIBE_MODE` on and a team Deepgram key (max duration 300 s) |
+| `/record/[id]` | One recording's whole transcript, at its own link: founders on the team only. Copy the transcript or the link (a connected AI can take the link), start or link an interview, rename, delete, Retry (max duration 300 s) |
 | `/oauth/consent` | Where Supabase Auth's OAuth server sends a founder whose AI app asked to connect: Approve or Deny. Founders who accepted `/consent` only; staff see "The AI connector is for founders" |
 | `/staff`, `/staff/invite` | Staff home ("Needs a meeting" list for staff and Keshif, then the cohort) and invites |
 | `/staff/founder/[teamId]` | Staff view of one team |

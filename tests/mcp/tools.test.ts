@@ -76,6 +76,14 @@ describe("MCP tools", { timeout: 60_000 }, () => {
     expect(JSON.stringify(list)).not.toContain("We pay");
   });
 
+  it("get_recording takes the transcript page's link, and still only for the founder's own team", async () => {
+    const id = await recordingIn(teamA, { transcript: "Speaker 1: We pay $20.", status: "ready" });
+    const link = `https://dashboard.example/record/${id}`;
+    expect(json(await call("get_recording", { id: link }))).toMatchObject({ id, transcript: "Speaker 1: We pay $20." });
+    const other = await runTool(tool("get_recording"), ctxB, teamB, { id: link });
+    expect(other).toMatchObject({ isError: true, content: [{ text: "recording not found" }] });
+  });
+
   it("create_interview with recording_id links the recording", async () => {
     const rec = await recordingIn(teamA, { transcript: "t", status: "ready" });
     const r = await call("create_interview", { held_on: "2026-03-02", person: "Priya", notes: "Pays $20", recording_id: rec });

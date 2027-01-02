@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { RECORDING_BITS_PER_SECOND, RECORDING_MAX_SECONDS } from "@/lib/transcribe/limits";
 import { startUploadAction, transcribeAction } from "./actions";
 import { addChunk, clearPending, loadPending, startPending } from "./pending";
+import { listen, openAudio } from "./voice";
+import { VoiceBars } from "./VoiceBars";
 
 type Phase = "idle" | "recording" | "stopped" | "saving" | "transcribing" | "done";
 type Mime = "audio/mp4" | "audio/webm";
@@ -28,9 +30,11 @@ export function Recorder() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [recoveredAt, setRecoveredAt] = useState<number | null>(null);
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
 
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
+  const audio = useRef<AudioContext | null>(null);
   const chunks = useRef<Blob[]>([]);
   const mime = useRef<Mime>("audio/webm");
   const startedAt = useRef(0);
@@ -47,6 +51,9 @@ export function Recorder() {
     ticker.current = null;
     stream.current?.getTracks().forEach((t) => t.stop());
     stream.current = null;
+    setAnalyser(null);
+    audio.current?.close().catch(() => {});
+    audio.current = null;
     wakeLock.current?.release().catch(() => {});
     wakeLock.current = null;
   }
@@ -60,10 +67,12 @@ export function Recorder() {
     setError(null);
     setNotice(null);
     setConsent(false);
+    const sound = openAudio();
     let s: MediaStream;
     try {
       s = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
+      sound?.close().catch(() => {});
       setError("Allow the microphone to record, then try again.");
       return;
     }
@@ -90,6 +99,8 @@ export function Recorder() {
     };
     recorder.current = r;
     stream.current = s;
+    audio.current = sound;
+    setAnalyser(listen(sound, s));
     // A chunk every second, so audio recorded before the page is hidden is never lost.
     r.start(1000);
     startedAt.current = Date.now();
@@ -127,6 +138,12 @@ export function Recorder() {
       live = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 2000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   // Closing or reloading the tab while a recording is unsaved asks first.
   useEffect(() => {
@@ -190,7 +207,8 @@ export function Recorder() {
     setPhase("done");
     if (done === null) setError("Saved, but the transcript has not started. Tap Transcribe on it in the list below.");
     else if (!done.ok) setError(done.message);
-    else setNotice(done.row.status === "ready" ? "Transcript ready." : "Saved. The transcript did not work: see the list below.");
+    else if (done.row.status === "ready") setNotice("Transcript ready.");
+    else setError("Saved. The transcript did not work: see the list below.");
     router.refresh();
   }
 
@@ -202,6 +220,7 @@ export function Recorder() {
       {phase === "recording" && (
         <>
           <p aria-live="polite" className="clock">recording {clock(elapsed)}</p>
+          {analyser && <VoiceBars analyser={analyser} />}
           <button type="button" onClick={stop}>■ Stop</button>
           <p className="muted">Keep this screen open: phones stop recording when the screen locks.</p>
         </>

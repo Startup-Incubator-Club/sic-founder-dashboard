@@ -11,6 +11,7 @@ import { GateError, latestSubmission, submitForGate } from "@/lib/gates/submit";
 import type { Tier } from "@/lib/gates/tiers";
 import { ImportError, importPoints } from "@/lib/ingest/manual";
 import { requestMeeting } from "@/lib/signals/nudges";
+import { recordingIdFrom } from "@/lib/transcribe/link";
 import { deleteRecording, getRecording, listRecordings, RecordingError, updateRecording } from "@/lib/transcribe/recordings";
 
 export type ToolDef = {
@@ -262,9 +263,9 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "get_recording",
-    description: `${READS} One recording with its full transcript (speaker-labelled). ${PEOPLE_TEXT} ${TRANSCRIPTS} Only founders on the team can read transcripts; SIC staff never see them unless you log them in an interview.`,
-    input: id,
-    run: (ctx, teamId, args) => getRecording(ctx, teamId, id.parse(args).id),
+    description: `${READS} One recording with its full transcript (speaker-labelled). When the founder pastes a dashboard link with /record/ in it, call this with that link instead of opening it: the page itself needs their sign-in. ${PEOPLE_TEXT} ${TRANSCRIPTS} Only founders on the team can read transcripts; SIC staff never see them unless you log them in an interview.`,
+    input: z.object({ id: z.string().describe("The recording's id from list_recordings, or its /record/ link.") }),
+    run: (ctx, teamId, args) => getRecording(ctx, teamId, recordingIdFrom(id.parse(args).id)),
   },
   {
     name: "update_recording",

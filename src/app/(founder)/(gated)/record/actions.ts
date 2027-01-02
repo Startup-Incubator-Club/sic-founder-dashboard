@@ -59,18 +59,28 @@ export async function transcribeAction(recordingId: string): Promise<{ ok: true;
   const { ctx, teamId } = await requireFounder();
   try {
     const row = await transcribeRecording(ctx, teamId, idFrom(recordingId));
-    revalidatePath("/record");
+    refreshRecordings();
     return { ok: true, row };
   } catch (e) {
     return { ok: false, message: safeMessage(e) };
   }
 }
 
-export async function renameAction(form: FormData): Promise<void> {
+type Done = { ok: true } | { ok: false; message: string };
+
+/** The list and every transcript page. */
+const refreshRecordings = () => revalidatePath("/record", "layout");
+
+/** An empty title goes back to showing the date. */
+export async function renameAction(recordingId: string, title: string): Promise<Done> {
   const { ctx, teamId } = await requireFounder();
-  const title = form.get("title");
-  await updateRecording(ctx, teamId, idFrom(form.get("id")), { title: typeof title === "string" ? title : "" });
-  revalidatePath("/record");
+  try {
+    await updateRecording(ctx, teamId, idFrom(recordingId), { title: z.string().parse(title) });
+  } catch (e) {
+    return { ok: false, message: safeMessage(e) };
+  }
+  refreshRecordings();
+  return { ok: true };
 }
 
 export async function linkAction(form: FormData): Promise<void> {
@@ -78,13 +88,18 @@ export async function linkAction(form: FormData): Promise<void> {
   const raw = form.get("interview_id");
   const interviewId = typeof raw === "string" && raw !== "" ? raw : null;
   await updateRecording(ctx, teamId, idFrom(form.get("id")), { interviewId });
-  revalidatePath("/record");
+  refreshRecordings();
 }
 
-export async function deleteAction(form: FormData): Promise<void> {
+/** The caller moves on by itself: refreshing here would flash "isn't here" on the deleted one's own page. */
+export async function deleteAction(recordingId: string): Promise<Done> {
   const { ctx, teamId } = await requireFounder();
-  await deleteRecording(ctx, teamId, idFrom(form.get("id")));
-  revalidatePath("/record");
+  try {
+    await deleteRecording(ctx, teamId, idFrom(recordingId));
+  } catch (e) {
+    return { ok: false, message: safeMessage(e) };
+  }
+  return { ok: true };
 }
 
 export async function startInterviewAction(form: FormData): Promise<void> {
