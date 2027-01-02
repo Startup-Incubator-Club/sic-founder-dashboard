@@ -13,6 +13,8 @@ export const viewport: Viewport = { themeColor: "#0b0a0f", colorScheme: "dark" }
 export const metadata: Metadata = {
   title: "SIC Founder Dashboard",
   description: "SIC x Keshif founder dashboard",
+  // On an iPhone home screen: its own app, named like the icon.
+  appleWebApp: { capable: true, title: "SIC", statusBarStyle: "black" },
 };
 
 export default function RootLayout({

@@ -66,7 +66,7 @@ export async function inviteUser(ctx: Ctx, rawEmail: string, role: Role, teamId?
     await sendEmail({
       to: email,
       subject: "Your SIC sign-in link",
-      text: `You have been invited to the SIC founder dashboard. Sign in here:\n\n${url}\n\n${expiryNote()}`,
+      text: `You have been invited to the SIC founder dashboard. Sign in and set your password here:\n\n${url}\n\n${expiryNote()}`,
     });
     await record();
     return;
@@ -90,7 +90,7 @@ export async function inviteUser(ctx: Ctx, rawEmail: string, role: Role, teamId?
   await sendEmail({
     to: email,
     subject: "You are invited to the SIC founder dashboard",
-    text: `You have been invited to the SIC founder dashboard. Accept and sign in here:\n\n${url}\n\n${expiryNote()}`,
+    text: `You have been invited to the SIC founder dashboard. Accept and choose a password here:\n\n${url}\n\n${expiryNote()}`,
   });
   await record();
 }

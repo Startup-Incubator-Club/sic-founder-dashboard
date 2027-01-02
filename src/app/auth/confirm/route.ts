@@ -52,7 +52,10 @@ export async function GET(request: NextRequest) {
   });
 }
 
-/** Verifies the emailed token and starts the session. Only magiclink and invite links are accepted. */
+/**
+ * Verifies the emailed token and starts the session. Only magiclink and invite links are accepted.
+ * They land on the password page, unless the connector's consent page is waiting.
+ */
 export async function POST(request: NextRequest) {
   const form = await request.formData().catch(() => null);
   const tokenHash = form?.get("token_hash");
@@ -62,5 +65,5 @@ export async function POST(request: NextRequest) {
   const { error } = await db.auth.verifyOtp({ type, token_hash: tokenHash });
   if (error) return failRedirect(request);
   const next = safeNext(typeof form?.get("next") === "string" ? (form.get("next") as string) : null);
-  return NextResponse.redirect(new URL(next ?? "/", request.url), 303);
+  return NextResponse.redirect(new URL(next ?? (type === "invite" ? "/password?first=1" : "/password"), request.url), 303);
 }

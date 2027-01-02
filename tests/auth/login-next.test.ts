@@ -16,7 +16,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-import { emailSignInLink, signIn } from "@/app/login/actions";
+import { emailSignInLink, loginAction, signIn } from "@/app/login/actions";
 import { requestSignInLink } from "@/lib/invites/signInLink";
 
 const NEXT = "/oauth/consent?authorization_id=abc";
@@ -46,5 +46,16 @@ describe("login carries next", () => {
     expect(requestSignInLink).toHaveBeenLastCalledWith("a@x", NEXT);
     await emailSignInLink({}, form({ email: "a@x", next: "//evil.test" }));
     expect(requestSignInLink).toHaveBeenLastCalledWith("a@x", null);
+  });
+});
+
+describe("the one login form", () => {
+  it("signs in by default, and emails a link only for that button", async () => {
+    await expect(loginAction({}, form({ email: "a@x", password: "p" }))).rejects.toThrow("REDIRECT:/");
+    expect(requestSignInLink).not.toHaveBeenCalled();
+    signInWithPassword.mockClear();
+    expect(await loginAction({}, form({ email: "a@x", password: "", intent: "link" }))).toMatchObject({ ok: true });
+    expect(requestSignInLink).toHaveBeenCalledWith("a@x", null);
+    expect(signInWithPassword).not.toHaveBeenCalled();
   });
 });

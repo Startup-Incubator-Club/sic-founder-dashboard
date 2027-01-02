@@ -13,7 +13,7 @@ export function siteUrl(): string {
 
 /** Closing lines for every emailed link: links last 1 hour, and where to get a new one. */
 export function expiryNote(): string {
-  return `This link expires in 1 hour. If it has expired, go to ${siteUrl()}/login and use "Email me a sign-in link".`;
+  return `This link expires in 1 hour. If it has expired, go to ${siteUrl()}/login and use "Email me a link".`;
 }
 
 /**

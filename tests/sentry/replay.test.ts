@@ -22,7 +22,7 @@ afterEach(() => {
 describe("startReplay", () => {
   it("waits until the visitor is past the sign-in pages, then starts once", async () => {
     const { startReplay } = await load("production");
-    for (const p of ["/login", "/auth/confirm", "/oauth/consent"]) startReplay(p);
+    for (const p of ["/login", "/password", "/auth/confirm", "/oauth/consent"]) startReplay(p);
     expect(addIntegration).not.toHaveBeenCalled();
     startReplay("/");
     startReplay("/gate");
